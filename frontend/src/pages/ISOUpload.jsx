@@ -13,6 +13,8 @@ import api from "../services/api";
 const LIMIT = 20;
 
 const STATUS_FILTER_OPTIONS = [
+  { value: "queued", label: "Queued" },
+  { value: "processing", label: "Processing" },
   { value: "pending", label: "Pending" },
   { value: "processed", label: "Processed" },
   { value: "error", label: "Error" },
@@ -27,6 +29,7 @@ export default function ISOUpload() {
   const [tableLoading, setTableLoading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [projectName, setProjectName] = useState("");
+  const [revision, setRevision] = useState("");
   const [validating, setValidating] = useState({});
   const [validationResults, setValidationResults] = useState({});
   const [search, setSearch] = useState("");
@@ -38,8 +41,8 @@ export default function ISOUpload() {
   const [batchValidating, setBatchValidating] = useState(false);
 
   const fetchIsos = useCallback(
-    (searchVal, statusVal, skipVal) => {
-      setTableLoading(true);
+    (searchVal, statusVal, skipVal, silent = false) => {
+      if (!silent) setTableLoading(true);
       const params = new URLSearchParams();
       if (searchVal) params.set("search", searchVal);
       if (statusVal) params.set("status", statusVal);
@@ -53,9 +56,13 @@ export default function ISOUpload() {
           setTotal(res.data.total);
         })
         .catch((err) => {
-          showToast(err.response?.data?.detail || "Failed to load ISO list", "error");
+          if (!silent) {
+            showToast(err.response?.data?.detail || "Failed to load ISO list", "error");
+          }
         })
-        .finally(() => setTableLoading(false));
+        .finally(() => {
+          if (!silent) setTableLoading(false);
+        });
     },
     [showToast]
   );
@@ -63,6 +70,18 @@ export default function ISOUpload() {
   useEffect(() => {
     fetchIsos(search, statusFilter, skip);
   }, [search, statusFilter, skip, fetchIsos]);
+
+  // Poll while any visible ISO is queued or actively processing OCR
+  useEffect(() => {
+    const hasInFlight = isos.some(
+      (item) => item.status === "queued" || item.status === "processing"
+    );
+    if (!hasInFlight) return undefined;
+    const timer = setInterval(() => {
+      fetchIsos(search, statusFilter, skip, true);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [isos, search, statusFilter, skip, fetchIsos]);
 
   const handleSearch = useCallback(
     (val) => {
@@ -90,11 +109,16 @@ export default function ISOUpload() {
     const form = new FormData();
     form.append("file", file);
     form.append("project_name", projectName);
+    if (revision.trim()) form.append("revision", revision.trim());
     try {
-      await api.post("/iso/upload", form, {
+      const res = await api.post("/iso/upload", form, {
         headers: { "Content-Type": "multipart/form-data" },
       });
-      showToast("ISO uploaded successfully", "success");
+      const queuedMsg =
+        res.data?.status === "queued"
+          ? "ISO uploaded — OCR queued in background"
+          : "ISO uploaded successfully";
+      showToast(queuedMsg, "success");
       setSkip(0);
       fetchIsos(search, statusFilter, 0);
     } catch (err) {
@@ -210,9 +234,21 @@ export default function ISOUpload() {
       key: "file_name",
       label: "File",
       render: (val, row) => (
-        <Link to={`/iso/${row.id}`} className="text-brand-600 hover:underline font-medium">
-          {val}
-        </Link>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Link to={`/iso/${row.id}`} className="text-brand-600 hover:underline font-medium">
+            {val}
+          </Link>
+          {row.revision && (
+            <span className="text-[10px] font-semibold bg-gray-100 text-gray-700 px-1.5 py-0.5 rounded">
+              Rev {row.revision}
+            </span>
+          )}
+          {row.is_superseded && (
+            <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
+              Superseded
+            </span>
+          )}
+        </div>
       ),
     },
     { key: "project_name", label: "Project" },
@@ -257,15 +293,27 @@ export default function ISOUpload() {
         <h1 className="text-2xl font-bold text-gray-800 mb-6">ISO Upload</h1>
 
         <div className="bg-white rounded-xl shadow p-6 mb-6">
-          <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-1">Project Name</label>
-            <input
-              type="text"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-              placeholder="e.g. Plant-A Unit-2"
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-64 focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
+          <div className="mb-4 flex flex-wrap gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Project Name</label>
+              <input
+                type="text"
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                placeholder="e.g. Plant-A Unit-2"
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-64 focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Revision (optional)</label>
+              <input
+                type="text"
+                value={revision}
+                onChange={(e) => setRevision(e.target.value)}
+                placeholder="e.g. 0 or A"
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-36 focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </div>
           </div>
           <FileUpload
             onUpload={handleUpload}

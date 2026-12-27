@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.bom import BOMEntry, BOMValidationStatus
 from app.models.iso import ISODrawing
 from app.models.line_list import LineListEntry, ValidationStatus
 from app.models.pms import PMSEntry, PMSValidationStatus
@@ -277,6 +278,51 @@ def run_validation(iso: ISODrawing, db: Session) -> list[dict[str, Any]]:
                     pms_id=pms_entry.id,
                 ))
 
+    # --- Rule 7: routing_match (emitted when ISO carries routing metadata) ---
+    if iso.from_equipment or iso.to_equipment:
+        if line_entry and (line_entry.from_equipment or line_entry.to_equipment):
+            mismatches = []
+            if iso.from_equipment and line_entry.from_equipment:
+                if iso.from_equipment.strip().lower() != line_entry.from_equipment.strip().lower():
+                    mismatches.append(f"FROM '{iso.from_equipment}' vs '{line_entry.from_equipment}'")
+            if iso.to_equipment and line_entry.to_equipment:
+                if iso.to_equipment.strip().lower() != line_entry.to_equipment.strip().lower():
+                    mismatches.append(f"TO '{iso.to_equipment}' vs '{line_entry.to_equipment}'")
+            if mismatches:
+                results.append(_make_result(
+                    iso.id, "routing_match", RuleResult.fail.value,
+                    f"Routing mismatch: {'; '.join(mismatches)}.",
+                    line_list_id=line_entry.id,
+                ))
+            else:
+                results.append(_make_result(
+                    iso.id, "routing_match", RuleResult.pass_.value,
+                    "ISO FROM/TO equipment routing matches Line List.",
+                    line_list_id=line_entry.id,
+                ))
+        else:
+            results.append(_make_result(
+                iso.id, "routing_match", RuleResult.warning.value,
+                "Line List entry missing routing metadata — cannot verify FROM/TO equipment.",
+                line_list_id=line_entry.id if line_entry else None,
+            ))
+
+    # --- Rule 8: bom_pms_consistency (emitted when ISO has BOM entries) ---
+    bom_summary = validate_bom_entries(iso, db)
+    if bom_summary["total"] > 0:
+        if bom_summary["mismatch"] == 0:
+            results.append(_make_result(
+                iso.id, "bom_pms_consistency", RuleResult.pass_.value,
+                f"All {bom_summary['total']} BOM item(s) match PMS specifications.",
+                pms_id=pms_entry.id if pms_entry else None,
+            ))
+        else:
+            results.append(_make_result(
+                iso.id, "bom_pms_consistency", RuleResult.fail.value,
+                f"{bom_summary['mismatch']} of {bom_summary['total']} BOM item(s) failed PMS checks.",
+                pms_id=pms_entry.id if pms_entry else None,
+            ))
+
     # Update line_entry link & validation status
     if line_entry:
         line_entry.iso_id = iso.id
@@ -302,6 +348,71 @@ def run_validation(iso: ISODrawing, db: Session) -> list[dict[str, Any]]:
         db.add(pms_entry)
 
     return results
+
+
+def validate_bom_entries(iso: ISODrawing, db: Session) -> dict[str, Any]:
+    """
+    Validate all BOMEntry rows belonging to an ISO drawing against PMS records.
+    Updates each BOMEntry's validation_status and validation_message in place.
+    """
+    entries = db.query(BOMEntry).filter(BOMEntry.iso_id == iso.id).all()
+    if not entries:
+        return {"iso_id": str(iso.id), "total": 0, "valid": 0, "mismatch": 0, "items": []}
+
+    valid_count = 0
+    mismatch_count = 0
+    item_reports: list[dict[str, Any]] = []
+
+    for entry in entries:
+        spec_code = (entry.spec or iso.spec or "").strip().upper()
+        issues: list[str] = []
+        if not spec_code:
+            issues.append("Missing spec code")
+            pms = None
+        else:
+            pms = (
+                db.query(PMSEntry)
+                .filter(PMSEntry.spec_code == spec_code)
+                .order_by(PMSEntry.created_at.desc())
+                .first()
+            )
+            if not pms:
+                issues.append(f"Spec '{spec_code}' not found in PMS")
+
+        if pms:
+            if entry.pipe_size and pms.size_range and pms.size_range.strip():
+                in_range = is_size_in_range(entry.pipe_size, pms.size_range)
+                if in_range is False:
+                    issues.append(f"Size '{entry.pipe_size}' outside PMS range '{pms.size_range}'")
+            if entry.material and pms.material and entry.material.strip().lower() != pms.material.strip().lower():
+                issues.append(f"Material '{entry.material}' != PMS '{pms.material}'")
+            if entry.rating and pms.rating and entry.rating.strip().lower() != pms.rating.strip().lower():
+                issues.append(f"Rating '{entry.rating}' != PMS '{pms.rating}'")
+
+        if issues:
+            entry.validation_status = BOMValidationStatus.mismatch.value
+            entry.validation_message = "; ".join(issues)
+            mismatch_count += 1
+        else:
+            entry.validation_status = BOMValidationStatus.valid.value
+            entry.validation_message = f"Matches PMS spec '{spec_code}'."
+            valid_count += 1
+        db.add(entry)
+        item_reports.append({
+            "id": str(entry.id),
+            "item_no": entry.item_no,
+            "component_type": entry.component_type,
+            "validation_status": entry.validation_status,
+            "validation_message": entry.validation_message,
+        })
+
+    return {
+        "iso_id": str(iso.id),
+        "total": len(entries),
+        "valid": valid_count,
+        "mismatch": mismatch_count,
+        "items": item_reports,
+    }
 
 
 def _normalize_size(size: str) -> str:

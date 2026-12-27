@@ -208,6 +208,24 @@ class ApiService {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  /// Poll lightweight async OCR status for an ISO drawing.
+  Future<Map<String, dynamic>> getISOStatus(String isoId) async {
+    final response = await _get('/api/v1/iso/$isoId/status');
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Fetch BOM entries linked to an ISO drawing.
+  Future<List<dynamic>> getISOBom(String isoId) async {
+    final response = await _get('/api/v1/iso/$isoId/bom');
+    return jsonDecode(response.body) as List<dynamic>;
+  }
+
+  /// Fetch weld log and NDT summary counts for an ISO drawing.
+  Future<Map<String, dynamic>> getISOWelds(String isoId) async {
+    final response = await _get('/api/v1/iso/$isoId/welds');
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   /// Manually update extracted ISO fields.
   Future<Map<String, dynamic>> updateISO(
     String isoId,

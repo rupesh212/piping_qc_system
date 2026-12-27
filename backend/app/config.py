@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     UPLOAD_DIR: str = "/app/uploads"
     MAX_UPLOAD_SIZE_MB: int = 50
+    # Phase 4 OCR / Async worker settings
+    OCR_PROVIDER: str = "tesseract"  # "tesseract" or "vision"
+    OCR_QUEUE_MODE: str = "background"  # "background" (non-blocking) or "sync"
+    OCR_MAX_RETRIES: int = 2
+    VISION_OCR_API_KEY: str = ""
+    VISION_OCR_MODEL: str = "gpt-4o-mini"
+    REDIS_URL: str = ""
     # Set ENVIRONMENT=production to enforce stricter security checks at startup.
     ENVIRONMENT: str = "development"
 

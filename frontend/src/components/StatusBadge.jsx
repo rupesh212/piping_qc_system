@@ -1,5 +1,7 @@
 const STATUS_STYLES = {
   pending: "bg-yellow-100 text-yellow-800",
+  queued: "bg-blue-100 text-blue-800",
+  processing: "bg-indigo-100 text-indigo-800",
   processed: "bg-green-100 text-green-800",
   error: "bg-red-100 text-red-800",
   valid: "bg-green-100 text-green-800",
@@ -7,6 +9,9 @@ const STATUS_STYLES = {
   pass: "bg-green-100 text-green-800",
   fail: "bg-red-100 text-red-800",
   warning: "bg-orange-100 text-orange-800",
+  accepted: "bg-green-100 text-green-800",
+  rejected: "bg-red-100 text-red-800",
+  repair: "bg-amber-100 text-amber-800",
 };
 
 export default function StatusBadge({ status }) {

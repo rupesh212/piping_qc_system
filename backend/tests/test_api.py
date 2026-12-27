@@ -352,3 +352,145 @@ def test_phase3_probes_request_id_and_refresh_logout(client, admin_headers):
         db.commit()
     finally:
         db.close()
+
+
+def test_phase4_revisions_routing_bom_welds_qr_and_worker(client, admin_headers):
+    headers, admin_id, _ = admin_headers
+    suffix = uuid.uuid4().hex[:6].upper()
+    line_no = f"L-P4-{suffix}"
+    spec_code = f"Q{suffix[:4]}"
+    batch_id = f"batch-p4-{suffix}"
+
+    db = SessionLocal()
+    try:
+        iso_v1 = ISODrawing(
+            file_name=f"iso_v1_{suffix}.pdf",
+            file_path="/tmp/nonexistent_v1.pdf",
+            uploaded_by=admin_id,
+            project_name="Proj-P4",
+            line_number=line_no,
+            pipe_size='4"',
+            spec=spec_code,
+            revision="0",
+            from_equipment="Pump-1",
+            to_equipment="HX-1",
+            status=ISOStatus.processed,
+        )
+        iso_v2 = ISODrawing(
+            file_name=f"iso_v2_{suffix}.pdf",
+            file_path="/tmp/nonexistent_v2.pdf",
+            uploaded_by=admin_id,
+            project_name="Proj-P4",
+            line_number=line_no,
+            pipe_size='4"',
+            spec=spec_code,
+            revision="1",
+            from_equipment="Pump-1",
+            to_equipment="Vessel-9",  # intentional routing mismatch
+            status=ISOStatus.processed,
+        )
+        ll = LineListEntry(
+            batch_id=batch_id,
+            line_number=line_no,
+            pipe_size='4"',
+            spec=spec_code,
+            from_equipment="Pump-1",
+            to_equipment="HX-1",
+        )
+        pms = PMSEntry(
+            batch_id=batch_id,
+            spec_code=spec_code,
+            material="Carbon Steel",
+            rating="150#",
+            size_range='1"-12"',
+        )
+        db.add_all([iso_v1, iso_v2, ll, pms])
+        db.commit()
+        db.refresh(iso_v1)
+        db.refresh(iso_v2)
+        v1_id, v2_id = str(iso_v1.id), str(iso_v2.id)
+    finally:
+        db.close()
+
+    # Link v2 superseding v1
+    patch_res = client.patch(f"/api/v1/iso/{v2_id}", headers=headers, json={"supersedes_id": v1_id})
+    assert patch_res.status_code == 200, patch_res.text
+    assert client.get(f"/api/v1/iso/{v1_id}", headers=headers).json()["is_superseded"] is True
+
+    # Revisions list & diff
+    revs = client.get(f"/api/v1/iso/{v2_id}/revisions", headers=headers).json()
+    assert {r["id"] for r in revs} >= {v1_id, v2_id}
+
+    diff = client.get(f"/api/v1/iso/{v1_id}/diff/{v2_id}", headers=headers)
+    assert diff.status_code == 200
+    changed_map = {f["field"]: f for f in diff.json()["changed_fields"]}
+    assert "revision" in changed_map and changed_map["to_equipment"]["new_value"] == "Vessel-9"
+
+    # BOM CRUD + validation (1 valid, 1 mismatch size)
+    b_ok = client.post(
+        f"/api/v1/iso/{v2_id}/bom",
+        headers=headers,
+        json={"item_no": "1", "component_type": "Pipe", "pipe_size": '4"', "spec": spec_code, "material": "Carbon Steel", "rating": "150#", "quantity": 2},
+    )
+    b_bad = client.post(
+        f"/api/v1/iso/{v2_id}/bom",
+        headers=headers,
+        json={"item_no": "2", "component_type": "Valve", "pipe_size": '16"', "spec": spec_code, "quantity": 1},
+    )
+    assert b_ok.status_code == 201 and b_bad.status_code == 201
+    bom_val = client.post(f"/api/v1/iso/{v2_id}/bom/validate", headers=headers).json()
+    assert bom_val["total"] == 2 and bom_val["valid"] == 1 and bom_val["mismatch"] == 1
+
+    # Full ISO validate runs Rules 1-8 including routing_match & bom_pms_consistency failures
+    val_res = client.post(f"/api/v1/iso/{v2_id}/validate", headers=headers)
+    assert val_res.status_code == 200
+    by_rule = {r["rule_name"]: r["result"] for r in val_res.json()["results"]}
+    assert by_rule["routing_match"] == "fail"
+    assert by_rule["bom_pms_consistency"] == "fail"
+
+    # Weld tracking CRUD & NDT summary
+    w1 = client.post(f"/api/v1/iso/{v2_id}/welds", headers=headers, json={"weld_number": "W-01", "weld_type": "BW", "ndt_method": "RT", "ndt_status": "accepted"})
+    w2 = client.post(f"/api/v1/iso/{v2_id}/welds", headers=headers, json={"weld_number": "W-02", "weld_type": "SW", "ndt_method": "PT", "ndt_status": "pending"})
+    assert w1.status_code == 201 and w2.status_code == 201
+    w2_id = w2.json()["id"]
+    assert client.patch(f"/api/v1/iso/{v2_id}/welds/{w2_id}", headers=headers, json={"ndt_status": "repair"}).status_code == 200
+    wlist = client.get(f"/api/v1/iso/{v2_id}/welds", headers=headers).json()
+    assert wlist["total"] == 2 and wlist["accepted"] == 1 and wlist["repair"] == 1
+
+    # QR code SVG & status endpoint
+    qr_res = client.get(f"/api/v1/iso/{v2_id}/qr", headers=headers)
+    assert qr_res.status_code == 200 and "image/svg+xml" in qr_res.headers["content-type"]
+    assert b"<svg" in qr_res.content
+
+    st_res = client.get(f"/api/v1/iso/{v2_id}/status", headers=headers)
+    assert st_res.status_code == 200 and st_res.json()["status"] == "processed"
+
+    # Worker failure stores sanitized error_message without clobbering raw_ocr_text
+    from unittest.mock import patch
+    from app.services.ocr_worker import process_iso_ocr_job
+
+    db = SessionLocal()
+    try:
+        iso_row = db.query(ISODrawing).filter(ISODrawing.id == uuid.UUID(v1_id)).first()
+        iso_row.raw_ocr_text = "EXISTING_RAW_TEXT"
+        db.commit()
+        with patch("app.services.ocr_parsers.TesseractOCRParser.extract", side_effect=RuntimeError("boom")):
+            ok = process_iso_ocr_job(iso_row.id, user_id=admin_id, db=db)
+        assert ok is False
+        db.refresh(iso_row)
+        assert iso_row.status == ISOStatus.error
+        assert iso_row.raw_ocr_text == "EXISTING_RAW_TEXT"
+        assert "boom" in (iso_row.error_message or "")
+    finally:
+        db.close()
+
+    # Clean up
+    assert client.delete(f"/api/v1/iso/{v2_id}", headers=headers).status_code == 200
+    assert client.delete(f"/api/v1/iso/{v1_id}", headers=headers).status_code == 200
+    db = SessionLocal()
+    try:
+        db.query(LineListEntry).filter(LineListEntry.batch_id == batch_id).delete(synchronize_session=False)
+        db.query(PMSEntry).filter(PMSEntry.batch_id == batch_id).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
