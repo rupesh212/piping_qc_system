@@ -297,3 +297,58 @@ def test_phase2_iso_crud_batch_validate_rule6_and_reports(client, admin_headers)
     assert client.delete(f"/api/v1/iso/{iso_id}", headers=headers).status_code == 200
     assert client.delete(f"/api/v1/linelist/{ll_batch}", headers=headers).status_code == 200
     assert client.delete(f"/api/v1/pms/{pms_batch}", headers=headers).status_code == 200
+
+
+def test_phase3_probes_request_id_and_refresh_logout(client, admin_headers):
+    _, admin_id, username = admin_headers
+    from app.api.v1.auth import login_limiter
+    from app.models.refresh_token import RefreshToken
+
+    login_limiter.reset()
+
+    live = client.get("/live")
+    assert live.status_code == 200 and live.json()["status"] == "alive"
+    assert "x-request-id" in live.headers
+
+    custom_id = "req-test-12345"
+    ready = client.get("/ready", headers={"X-Request-ID": custom_id})
+    assert ready.status_code == 200 and ready.json()["database"] == "ok"
+    assert ready.headers["x-request-id"] == custom_id
+
+    # Login returns access_token + refresh_token and writes LOGIN_SUCCESS audit log
+    login_res = client.post("/api/v1/auth/login", json={"username": username, "password": "TestPass123!"})
+    assert login_res.status_code == 200, login_res.text
+    rt1 = login_res.json()["refresh_token"]
+    assert rt1
+
+    # Refresh rotates token (old token becomes invalid)
+    ref_res = client.post("/api/v1/auth/refresh", json={"refresh_token": rt1})
+    assert ref_res.status_code == 200, ref_res.text
+    rt2 = ref_res.json()["refresh_token"]
+    assert rt2 and rt2 != rt1
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": rt1}).status_code == 401
+
+    # Logout revokes new token
+    assert client.post("/api/v1/auth/logout", json={"refresh_token": rt2}).status_code == 200
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": rt2}).status_code == 401
+
+    # Rate limiter triggers 429 after max attempts
+    orig_max = login_limiter.max_attempts
+    login_limiter.max_attempts = 2
+    login_limiter.reset()
+    try:
+        assert client.post("/api/v1/auth/login", json={"username": username, "password": "bad"}).status_code == 401
+        assert client.post("/api/v1/auth/login", json={"username": username, "password": "bad"}).status_code == 401
+        throttled = client.post("/api/v1/auth/login", json={"username": username, "password": "bad"})
+        assert throttled.status_code == 429
+        assert "retry-after" in throttled.headers
+    finally:
+        login_limiter.max_attempts = orig_max
+        login_limiter.reset()
+
+    db = SessionLocal()
+    try:
+        db.query(RefreshToken).filter(RefreshToken.user_id == admin_id).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
