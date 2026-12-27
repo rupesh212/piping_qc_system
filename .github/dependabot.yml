@@ -30,6 +30,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/react-dom"
         update-types: ["version-update:semver-major"]
+      # Tailwind CSS v4 removes the built-in PostCSS plugin (requires @tailwindcss/postcss and CSS @theme migration).
+      - dependency-name: "tailwindcss"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
