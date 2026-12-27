@@ -3,6 +3,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_qa_or_admin
@@ -106,21 +107,26 @@ def navisworks_sync(
 ):
     isos = db.query(ISODrawing).order_by(ISODrawing.created_at.desc()).all()
 
+    stats_rows = (
+        db.query(
+            ValidationResult.iso_id,
+            func.count(ValidationResult.id).label("total_rules"),
+            func.sum(
+                case((ValidationResult.result == RuleResult.pass_.value, 1), else_=0)
+            ).label("pass_count"),
+        )
+        .group_by(ValidationResult.iso_id)
+        .all()
+    )
+    stats_by_iso = {
+        row.iso_id: (row.total_rules, int(row.pass_count or 0))
+        for row in stats_rows
+    }
+
     iso_data = []
     for iso in isos:
-        validation_results = (
-            db.query(ValidationResult)
-            .filter(ValidationResult.iso_id == iso.id)
-            .all()
-        )
-        total_rules = len(validation_results)
-        if total_rules > 0:
-            pass_count = sum(
-                1 for vr in validation_results if vr.result == RuleResult.pass_
-            )
-            pass_rate = round((pass_count / total_rules) * 100.0, 2)
-        else:
-            pass_rate = 0.0
+        total_rules, pass_count = stats_by_iso.get(iso.id, (0, 0))
+        pass_rate = round((pass_count / total_rules) * 100.0, 2) if total_rules > 0 else 0.0
 
         iso_data.append(
             {

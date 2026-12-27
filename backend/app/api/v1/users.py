@@ -60,6 +60,8 @@ def update_user(
         changed_fields["role"] = {"from": user.role, "to": payload.role}
         user.role = payload.role
     if payload.is_active is not None and payload.is_active != user.is_active:
+        if not payload.is_active and current_user.id == user_id:
+            raise HTTPException(status_code=400, detail="Cannot deactivate your own account")
         changed_fields["is_active"] = {"from": user.is_active, "to": payload.is_active}
         user.is_active = payload.is_active
 

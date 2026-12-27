@@ -7,6 +7,8 @@ class DashboardSummary(BaseModel):
     total_lines: int
     total_validations: int
     total_errors: int
+    pass_count: int = 0
+    warning_count: int = 0
     pass_rate: float
 
 

@@ -19,17 +19,16 @@ router = APIRouter()
 def summary(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     total_isos = db.query(ISODrawing).count()
     total_lines = db.query(LineListEntry).count()
-    total_validations = db.query(ValidationResult).count()
-    total_errors = (
-        db.query(ValidationResult)
-        .filter(ValidationResult.result == RuleResult.fail.value)
-        .count()
+    counts = dict(
+        db.query(ValidationResult.result, func.count(ValidationResult.id))
+        .group_by(ValidationResult.result)
+        .all()
     )
-    pass_count = (
-        db.query(ValidationResult)
-        .filter(ValidationResult.result == RuleResult.pass_.value)
-        .count()
-    )
+    # RuleResult inherits from str so enum keys equal their string values in Python dicts
+    pass_count = counts.get(RuleResult.pass_, 0)
+    total_errors = counts.get(RuleResult.fail, 0)
+    warning_count = counts.get(RuleResult.warning, 0)
+    total_validations = sum(counts.values())
     pass_rate = round((pass_count / total_validations * 100), 1) if total_validations > 0 else 0.0
 
     return DashboardSummary(
@@ -37,6 +36,8 @@ def summary(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
         total_lines=total_lines,
         total_validations=total_validations,
         total_errors=total_errors,
+        pass_count=pass_count,
+        warning_count=warning_count,
         pass_rate=pass_rate,
     )
 

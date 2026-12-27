@@ -27,6 +27,7 @@ jobs:
           MAX_UPLOAD_SIZE_MB=50
           PGADMIN_DEFAULT_EMAIL=admin@test.com
           PGADMIN_DEFAULT_PASSWORD=admin
+          SEED_ADMIN_PASSWORD=admin123
           EOF
 
       - name: Build and start all services

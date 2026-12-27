@@ -29,7 +29,7 @@ jobs:
           POSTGRES_PASSWORD: piping_pass
           POSTGRES_DB: piping_qc_test
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U piping_user"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -43,6 +43,7 @@ jobs:
       ACCESS_TOKEN_EXPIRE_MINUTES: 60
       UPLOAD_DIR: /tmp/piping_qc_uploads
       MAX_UPLOAD_SIZE_MB: 50
+      SEED_ADMIN_PASSWORD: admin123
 
     defaults:
       run:

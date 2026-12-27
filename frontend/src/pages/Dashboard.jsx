@@ -96,7 +96,8 @@ export default function Dashboard() {
 
   const chartData = summary
     ? [
-        { name: "Pass", count: summary.total_validations - summary.total_errors, fill: "#22c55e" },
+        { name: "Pass", count: summary.pass_count ?? (summary.total_validations - summary.total_errors), fill: "#22c55e" },
+        { name: "Warning", count: summary.warning_count ?? 0, fill: "#eab308" },
         { name: "Fail", count: summary.total_errors, fill: "#ef4444" },
       ]
     : [];

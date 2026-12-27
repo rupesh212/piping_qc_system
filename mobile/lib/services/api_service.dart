@@ -137,7 +137,7 @@ class ApiService {
       'limit': limit.toString(),
       if (search != null && search.isNotEmpty) 'search': search,
     };
-    final uri = Uri.parse('$baseUrl/api/v1/iso')
+    final uri = Uri.parse('$baseUrl/api/v1/iso/')
         .replace(queryParameters: queryParams);
     try {
       final response = await http
