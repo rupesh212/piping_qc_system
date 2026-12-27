@@ -1,0 +1,85 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:piping_qc_mobile/services/api_service.dart';
+
+void main() {
+  group('ApiService', () {
+    test('login sends JSON body and stores bearer token', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({'access_token': 'jwt-abc', 'token_type': 'bearer'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final api = ApiService(baseUrl: 'http://example.test', client: client);
+      final ok = await api.login('admin', 'secret123');
+
+      expect(ok, isTrue);
+      expect(api.token, 'jwt-abc');
+      expect(captured.url.path, '/api/v1/auth/login');
+      expect(captured.headers['content-type'], contains('application/json'));
+      final body = jsonDecode(captured.body) as Map<String, dynamic>;
+      expect(body['username'], 'admin');
+      expect(body['password'], 'secret123');
+    });
+
+    test('getMe sends Authorization header and parses user profile', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({'username': 'qa_eng', 'role': 'qa'}),
+          200,
+        );
+      });
+
+      final api = ApiService(baseUrl: 'http://example.test', client: client)
+        ..setToken('tok-123');
+      final me = await api.getMe();
+
+      expect(captured.url.path, '/api/v1/auth/me');
+      expect(captured.headers['Authorization'], 'Bearer tok-123');
+      expect(me['role'], 'qa');
+    });
+
+    test('getMe throws ApiException(401) on expired token', () async {
+      final client = MockClient((_) async {
+        return http.Response(jsonEncode({'detail': 'Invalid credentials'}), 401);
+      });
+
+      final api = ApiService(baseUrl: 'http://example.test', client: client)
+        ..setToken('expired');
+
+      expect(
+        () => api.getMe(),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', 401)
+              .having((e) => e.message, 'message', 'Invalid credentials'),
+        ),
+      );
+    });
+
+    test('getISOList uses trailing slash to avoid 307 redirect', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response(jsonEncode({'total': 0, 'items': []}), 200);
+      });
+
+      final api = ApiService(baseUrl: 'http://example.test', client: client)
+        ..setToken('tok-123');
+      await api.getISOList(skip: 0, limit: 10, search: 'L-1');
+
+      expect(captured.url.path, '/api/v1/iso/');
+      expect(captured.url.queryParameters['search'], 'L-1');
+    });
+  });
+}

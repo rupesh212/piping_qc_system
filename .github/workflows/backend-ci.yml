@@ -65,11 +65,11 @@ jobs:
           sudo apt-get install -y tesseract-ocr poppler-utils libpq-dev
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
 
       - name: Syntax check (all Python files)
         run: |
-          python -m py_compile $(find app -name "*.py")
+          python -m py_compile $(find app -name "*.py") seed.py
           echo "All files compile OK"
 
       - name: Run Alembic migrations
@@ -77,6 +77,9 @@ jobs:
 
       - name: Seed admin user
         run: python seed.py
+
+      - name: Run pytest suite with coverage
+        run: pytest --cov=app --cov-report=term-missing
 
       - name: Start API server (background)
         run: |

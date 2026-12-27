@@ -1,11 +1,11 @@
 import uuid
-from datetime import datetime
 from enum import Enum as PyEnum
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, JSON, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
+from app.core.time import utcnow_naive
 from app.database import Base
 
 
@@ -29,7 +29,7 @@ class LineListEntry(Base):
     fluid = Column(String, nullable=True)
     validation_status = Column(Enum(ValidationStatus), default=ValidationStatus.pending)
     mismatch_fields = Column(JSON, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow_naive)
 
     iso = relationship("ISODrawing", back_populates="line_list_entries")
     validation_results = relationship("ValidationResult", back_populates="line_list_entry")

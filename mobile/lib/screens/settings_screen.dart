@@ -46,8 +46,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     setState(() => _savingUrl = true);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('api_url', url);
+      await context.read<AuthProvider>().updateBaseUrl(url);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('API URL saved successfully')),
@@ -294,10 +293,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 const Divider(height: 1, indent: 16, endIndent: 16),
-                ListTile(
-                  leading: const Icon(Icons.plumbing),
-                  title: const Text('Piping QA/QC System'),
-                  subtitle: const Text('Mobile Client'),
+                const ListTile(
+                  leading: Icon(Icons.plumbing),
+                  title: Text('Piping QA/QC System'),
+                  subtitle: Text('Mobile Client'),
                 ),
               ],
             ),

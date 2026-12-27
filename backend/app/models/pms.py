@@ -1,11 +1,11 @@
 import uuid
-from datetime import datetime
 from enum import Enum as PyEnum
 
 from sqlalchemy import Column, DateTime, Enum, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
+from app.core.time import utcnow_naive
 from app.database import Base
 
 
@@ -26,6 +26,6 @@ class PMSEntry(Base):
     size_range = Column(String, nullable=True)
     end_conn = Column(String, nullable=True)
     validation_status = Column(Enum(PMSValidationStatus), default=PMSValidationStatus.pending)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow_naive)
 
     validation_results = relationship("ValidationResult", back_populates="pms_entry")

@@ -14,9 +14,11 @@ class ApiException implements Exception {
 
 class ApiService {
   final String baseUrl;
+  final http.Client _client;
   String? _token;
 
-  ApiService({required this.baseUrl});
+  ApiService({required this.baseUrl, http.Client? client})
+      : _client = client ?? http.Client();
 
   /// Expose the current token so AuthProvider can persist it.
   String? get token => _token;
@@ -43,7 +45,7 @@ class ApiService {
   Future<http.Response> _get(String path) async {
     final uri = Uri.parse('$baseUrl$path');
     try {
-      final response = await http
+      final response = await _client
           .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 30));
       _checkResponse(response);
@@ -58,7 +60,7 @@ class ApiService {
   Future<http.Response> _post(String path, Map<String, dynamic> body) async {
     final uri = Uri.parse('$baseUrl$path');
     try {
-      final response = await http
+      final response = await _client
           .post(uri, headers: _headers, body: jsonEncode(body))
           .timeout(const Duration(seconds: 30));
       _checkResponse(response);
@@ -90,7 +92,7 @@ class ApiService {
     final uri = Uri.parse('$baseUrl/api/v1/auth/login');
     try {
       // Backend expects JSON body with username and password
-      final response = await http
+      final response = await _client
           .post(
             uri,
             headers: {
@@ -120,6 +122,12 @@ class ApiService {
     }
   }
 
+  /// Fetch the authenticated user profile and verify the current token.
+  Future<Map<String, dynamic>> getMe() async {
+    final response = await _get('/api/v1/auth/me');
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   /// Fetch dashboard summary statistics.
   Future<Map<String, dynamic>> getDashboardSummary() async {
     final response = await _get('/api/v1/dashboard/summary');
@@ -140,7 +148,7 @@ class ApiService {
     final uri = Uri.parse('$baseUrl/api/v1/iso/')
         .replace(queryParameters: queryParams);
     try {
-      final response = await http
+      final response = await _client
           .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 30));
       _checkResponse(response);
@@ -174,7 +182,7 @@ class ApiService {
   Future<Map<String, dynamic>> checkHealth() async {
     final uri = Uri.parse('$baseUrl/health');
     try {
-      final response = await http
+      final response = await _client
           .get(uri, headers: {'Accept': 'application/json'})
           .timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {

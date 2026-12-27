@@ -7,6 +7,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_qa_or_admin
+from app.core.time import utcnow_naive
 from app.database import get_db
 from app.models.iso import ISODrawing, ISOStatus
 from app.models.user import User
@@ -57,7 +58,7 @@ def upload_iso(
         iso.spec = parsed.get("spec")
         iso.weld_count = parsed.get("weld_count")
         iso.status = ISOStatus.processed
-        iso.processed_at = datetime.utcnow()
+        iso.processed_at = utcnow_naive()
     except Exception as e:
         iso.status = ISOStatus.error
         iso.raw_ocr_text = str(e)

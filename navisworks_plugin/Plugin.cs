@@ -3,7 +3,7 @@ using System.Windows.Forms;
 
 namespace PipingQCPlugin
 {
-    [Plugin("PipingQCPlugin", "ACME", DisplayName = "Piping QC/QC System")]
+    [Plugin("PipingQCPlugin", "PipingQC", DisplayName = "Piping QA/QC System")]
     [AddInPlugin(AddInLocation.AddIn)]
     public class PipingQCAddIn : AddInPlugin
     {
