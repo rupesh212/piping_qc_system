@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/auth_provider.dart';
 import '../services/api_service.dart';
+import '../services/offline_cache_service.dart';
 import '../widgets/status_badge.dart';
 
 class IsoListScreen extends StatefulWidget {
@@ -16,6 +17,7 @@ class IsoListScreen extends StatefulWidget {
 class _IsoListScreenState extends State<IsoListScreen> {
   final _searchController = TextEditingController();
   final _scrollController = ScrollController();
+  final _offlineCache = OfflineCacheService();
 
   List<Map<String, dynamic>> _items = [];
   int _skip = 0;
@@ -23,6 +25,7 @@ class _IsoListScreenState extends State<IsoListScreen> {
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = true;
+  bool _usingOfflineCache = false;
   String? _errorMessage;
 
   @override
@@ -49,6 +52,7 @@ class _IsoListScreenState extends State<IsoListScreen> {
       _loading = refresh;
       _loadingMore = !refresh;
       _errorMessage = null;
+      _usingOfflineCache = false;
     });
 
     final api = context.read<AuthProvider>().apiService;
@@ -63,6 +67,10 @@ class _IsoListScreenState extends State<IsoListScreen> {
       final items = (result['items'] as List<dynamic>? ?? [])
           .cast<Map<String, dynamic>>();
 
+      if (refresh && search.isEmpty) {
+        await _offlineCache.saveIsoList(items);
+      }
+
       if (mounted) {
         setState(() {
           if (refresh) {
@@ -75,6 +83,18 @@ class _IsoListScreenState extends State<IsoListScreen> {
         });
       }
     } on ApiException catch (e) {
+      if (refresh) {
+        final cached = await _offlineCache.loadIsoList();
+        if (cached.isNotEmpty && mounted) {
+          setState(() {
+            _items = cached;
+            _hasMore = false;
+            _usingOfflineCache = true;
+            _errorMessage = 'Offline mode — showing cached drawings (${e.message})';
+          });
+          return;
+        }
+      }
       if (mounted) setState(() => _errorMessage = e.message);
     } catch (e) {
       if (mounted) setState(() => _errorMessage = e.toString());
@@ -142,13 +162,38 @@ class _IsoListScreenState extends State<IsoListScreen> {
           ),
         ),
       ),
-      body: RefreshIndicator(
-        onRefresh: () => _loadData(refresh: true),
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _errorMessage != null && _items.isEmpty
-                ? _buildError(theme)
-                : _buildList(theme),
+      body: Column(
+        children: [
+          if (_usingOfflineCache && _errorMessage != null)
+            Material(
+              color: Colors.amber.shade100,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.cloud_off, size: 18, color: Colors.amber.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _errorMessage!,
+                        style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () => _loadData(refresh: true),
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _errorMessage != null && _items.isEmpty
+                      ? _buildError(theme)
+                      : _buildList(theme),
+            ),
+          ),
+        ],
       ),
     );
   }

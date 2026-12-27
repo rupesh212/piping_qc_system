@@ -1,8 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import FileUpload from "../components/FileUpload";
+import Navbar from "../components/Navbar";
 import Pagination from "../components/Pagination";
 import StatusBadge from "../components/StatusBadge";
+
+vi.mock("../contexts/AuthContext", () => ({
+  useAuth: () => ({
+    user: { username: "qa_eng", role: "qa" },
+    logout: vi.fn(),
+  }),
+}));
 
 describe("FileUpload", () => {
   it("calls onUpload and resets file input so same file can be re-selected", () => {
@@ -35,5 +44,21 @@ describe("StatusBadge", () => {
   it("renders status label", () => {
     render(<StatusBadge status="processed" />);
     expect(screen.getByText(/processed/i)).toBeInTheDocument();
+  });
+});
+
+describe("Navbar", () => {
+  it("toggles accessible mobile drawer and closes on Escape", () => {
+    render(
+      <MemoryRouter>
+        <Navbar />
+      </MemoryRouter>
+    );
+    const toggle = screen.getByRole("button", { name: /toggle navigation menu/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });
