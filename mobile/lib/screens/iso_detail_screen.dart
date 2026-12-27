@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/auth_provider.dart';
 import '../services/api_service.dart';
+import '../services/offline_cache_service.dart';
 import '../widgets/status_badge.dart';
 
 class IsoDetailScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class IsoDetailScreen extends StatefulWidget {
 }
 
 class _IsoDetailScreenState extends State<IsoDetailScreen> {
+  final _offlineCache = OfflineCacheService();
   final _lineCtrl = TextEditingController();
   final _sizeCtrl = TextEditingController();
   final _specCtrl = TextEditingController();
@@ -85,6 +87,7 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
     try {
       final iso = await api.getISODetail(widget.isoId);
       final results = await api.getISOResults(widget.isoId);
+      await _offlineCache.saveIsoDetail(widget.isoId, iso);
       Map<String, dynamic>? welds;
       int bomCount = 0;
       try {
@@ -114,7 +117,22 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
         _syncPolling(status);
       }
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      final cached = await _offlineCache.loadIsoDetail(widget.isoId);
+      if (cached != null && mounted) {
+        setState(() {
+          _iso = cached;
+          _lineCtrl.text = cached['line_number']?.toString() ?? '';
+          _sizeCtrl.text = cached['pipe_size']?.toString() ?? '';
+          _specCtrl.text = cached['spec']?.toString() ?? '';
+          _weldCtrl.text = cached['weld_count']?.toString() ?? '';
+          _revCtrl.text = cached['revision']?.toString() ?? '';
+          _scheduleCtrl.text = cached['schedule']?.toString() ?? '';
+          _fromCtrl.text = cached['from_equipment']?.toString() ?? '';
+          _toCtrl.text = cached['to_equipment']?.toString() ?? '';
+        });
+      } else if (mounted) {
+        setState(() => _error = e.message);
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -123,18 +141,20 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
   Future<void> _save() async {
     setState(() => _saving = true);
     final api = context.read<AuthProvider>().apiService;
+    final weldText = _weldCtrl.text.trim();
+    final payload = <String, dynamic>{
+      'line_number': _lineCtrl.text.trim(),
+      'pipe_size': _sizeCtrl.text.trim(),
+      'spec': _specCtrl.text.trim(),
+      'revision': _revCtrl.text.trim(),
+      'schedule': _scheduleCtrl.text.trim(),
+      'from_equipment': _fromCtrl.text.trim(),
+      'to_equipment': _toCtrl.text.trim(),
+      if (weldText.isNotEmpty) 'weld_count': int.tryParse(weldText),
+    };
     try {
-      final weldText = _weldCtrl.text.trim();
-      final updated = await api.updateISO(widget.isoId, {
-        'line_number': _lineCtrl.text.trim(),
-        'pipe_size': _sizeCtrl.text.trim(),
-        'spec': _specCtrl.text.trim(),
-        'revision': _revCtrl.text.trim(),
-        'schedule': _scheduleCtrl.text.trim(),
-        'from_equipment': _fromCtrl.text.trim(),
-        'to_equipment': _toCtrl.text.trim(),
-        if (weldText.isNotEmpty) 'weld_count': int.tryParse(weldText),
-      });
+      final updated = await api.updateISO(widget.isoId, payload);
+      await _offlineCache.saveIsoDetail(widget.isoId, updated);
       if (mounted) {
         setState(() => _iso = updated);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -142,7 +162,16 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
         );
       }
     } on ApiException catch (e) {
-      if (mounted) {
+      if (e.statusCode == null) {
+        await _offlineCache.enqueuePendingUpdate(widget.isoId, payload);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Offline: edit queued and will sync when online'),
+            ),
+          );
+        }
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Update failed: ${e.message}')),
         );
