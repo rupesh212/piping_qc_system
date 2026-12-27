@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import DataTable from "../components/DataTable";
 import FileUpload from "../components/FileUpload";
 import LoadingSpinner from "../components/LoadingSpinner";
@@ -32,6 +33,9 @@ export default function ISOUpload() {
   const [statusFilter, setStatusFilter] = useState("");
   const [skip, setSkip] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [batchValidating, setBatchValidating] = useState(false);
 
   const fetchIsos = useCallback(
     (searchVal, statusVal, skipVal) => {
@@ -144,8 +148,73 @@ export default function ISOUpload() {
     }
   };
 
+  const toggleSelected = (id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleBatchValidate = async (useSelected) => {
+    setBatchValidating(true);
+    try {
+      const payload = useSelected ? { iso_ids: selectedIds } : {};
+      const res = await api.post("/iso/validate-batch", payload);
+      showToast(
+        `Validated ${res.data.validated_count} ISO(s): ${res.data.total_passed} pass, ${res.data.total_failed} fail, ${res.data.total_warnings} warn`,
+        "success"
+      );
+      setSelectedIds([]);
+      fetchIsos(search, statusFilter, skip);
+    } catch (err) {
+      showToast(err.response?.data?.detail || "Batch validation failed", "error");
+    } finally {
+      setBatchValidating(false);
+    }
+  };
+
+  const handleExportXlsx = async () => {
+    setExportingXlsx(true);
+    try {
+      const res = await api.get("/reports/qc-report", { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "piping_qc_report.xlsx");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      showToast("Excel QC report downloaded", "success");
+    } catch (err) {
+      showToast(err.response?.data?.detail || "Excel export failed", "error");
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
   const columns = [
-    { key: "file_name", label: "File" },
+    {
+      key: "id",
+      label: "",
+      render: (id, row) =>
+        row.status === "processed" ? (
+          <input
+            type="checkbox"
+            aria-label={`Select ${row.file_name}`}
+            checked={selectedIds.includes(id)}
+            onChange={() => toggleSelected(id)}
+          />
+        ) : null,
+    },
+    {
+      key: "file_name",
+      label: "File",
+      render: (val, row) => (
+        <Link to={`/iso/${row.id}`} className="text-brand-600 hover:underline font-medium">
+          {val}
+        </Link>
+      ),
+    },
     { key: "project_name", label: "Project" },
     { key: "line_number", label: "Line No." },
     { key: "pipe_size", label: "Size" },
@@ -159,16 +228,25 @@ export default function ISOUpload() {
     {
       key: "id",
       label: "Actions",
-      render: (id, row) =>
-        row.status === "processed" ? (
-          <button
-            onClick={() => handleValidate(id)}
-            disabled={validating[id]}
-            className="text-xs bg-brand-600 hover:bg-brand-700 text-white px-2 py-1 rounded disabled:opacity-50"
+      render: (id, row) => (
+        <div className="flex items-center gap-2">
+          <Link
+            to={`/iso/${id}`}
+            className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded"
           >
-            {validating[id] ? "…" : "Validate"}
-          </button>
-        ) : null,
+            Details
+          </Link>
+          {row.status === "processed" && (
+            <button
+              onClick={() => handleValidate(id)}
+              disabled={validating[id]}
+              className="text-xs bg-brand-600 hover:bg-brand-700 text-white px-2 py-1 rounded disabled:opacity-50"
+            >
+              {validating[id] ? "…" : "Validate"}
+            </button>
+          )}
+        </div>
+      ),
     },
   ];
 
@@ -227,16 +305,41 @@ export default function ISOUpload() {
             <h2 className="font-semibold text-gray-700">
               All ISO Drawings <span className="text-gray-400 text-sm">({total})</span>
             </h2>
-            <button
-              onClick={handleExport}
-              disabled={exporting}
-              className="flex items-center gap-2 text-sm bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg transition-colors"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              {exporting ? "Exporting…" : "Export Report"}
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {selectedIds.length > 0 && (
+                <button
+                  onClick={() => handleBatchValidate(true)}
+                  disabled={batchValidating}
+                  className="text-sm bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg"
+                >
+                  {batchValidating ? "Validating…" : `Validate Selected (${selectedIds.length})`}
+                </button>
+              )}
+              <button
+                onClick={() => handleBatchValidate(false)}
+                disabled={batchValidating}
+                className="text-sm bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg"
+              >
+                {batchValidating ? "Validating…" : "Validate All Processed"}
+              </button>
+              <button
+                onClick={handleExportXlsx}
+                disabled={exportingXlsx}
+                className="text-sm bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg"
+              >
+                {exportingXlsx ? "Exporting…" : "Export XLSX"}
+              </button>
+              <button
+                onClick={handleExport}
+                disabled={exporting}
+                className="flex items-center gap-2 text-sm bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg transition-colors"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                {exporting ? "Exporting…" : "Export CSV"}
+              </button>
+            </div>
           </div>
 
           <SearchFilter

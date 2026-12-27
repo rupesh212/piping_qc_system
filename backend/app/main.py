@@ -1,10 +1,17 @@
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.api.v1 import auth, iso, line_list, pms, dashboard, users, reports
+from app.core.logging_config import configure_logging, request_logging_middleware
+from app.database import get_db
+from app.api.v1 import auth, audit_logs, iso, line_list, pms, dashboard, users, reports
+
+configure_logging(settings.LOG_LEVEL)
 
 app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0")
 
@@ -19,6 +26,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.middleware("http")(request_logging_middleware)
 
 # Ensure upload directory exists
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
@@ -30,8 +38,26 @@ app.include_router(pms.router, prefix="/api/v1/pms", tags=["pms"])
 app.include_router(dashboard.router, prefix="/api/v1/dashboard", tags=["dashboard"])
 app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 app.include_router(reports.router, prefix="/api/v1/reports", tags=["reports"])
+app.include_router(audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"])
 
 
 @app.get("/health")
 def health_check():
     return {"status": "ok", "service": settings.PROJECT_NAME}
+
+
+@app.get("/live")
+def liveness_check():
+    return {"status": "alive"}
+
+
+@app.get("/ready")
+def readiness_check(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "ok"}
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "database": "unreachable"},
+        )

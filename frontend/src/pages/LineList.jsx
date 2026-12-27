@@ -120,6 +120,43 @@ export default function LineList() {
     }
   };
 
+  const handleExport = async () => {
+    if (!selectedBatch) return;
+    try {
+      const res = await api.get(`/reports/line-list-export/${selectedBatch}`, { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `line_list_${selectedBatch.slice(0, 8)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      showToast(err.response?.data?.detail || "Export failed", "error");
+    }
+  };
+
+  const handleDeleteBatch = async () => {
+    if (!selectedBatch || !window.confirm("Delete this Line List batch and all its entries?")) return;
+    try {
+      await api.delete(`/linelist/${selectedBatch}`);
+      showToast("Line List batch deleted", "success");
+      setSelectedBatch(null);
+      setEntries([]);
+      setTotal(0);
+      fetchBatches();
+    } catch (err) {
+      showToast(err.response?.data?.detail || "Delete failed", "error");
+    }
+  };
+
+  const formatBatchLabel = (b) => {
+    const name = b.file_name || b.batch_id.slice(0, 8) + "…";
+    const count = b.row_count != null ? ` (${b.row_count})` : "";
+    return `${name}${count}`;
+  };
+
   const columns = [
     { key: "line_number", label: "Line Number" },
     { key: "pipe_size", label: "Size" },
@@ -166,13 +203,14 @@ export default function LineList() {
                 <button
                   key={b.batch_id}
                   onClick={() => loadBatch(b.batch_id)}
+                  title={`Uploaded by ${b.uploaded_by || "unknown"}`}
                   className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
                     selectedBatch === b.batch_id
                       ? "bg-brand-600 text-white border-brand-600"
                       : "border-gray-300 hover:border-brand-500 text-gray-700"
                   }`}
                 >
-                  {b.batch_id.slice(0, 8)}…
+                  {formatBatchLabel(b)}
                 </button>
               ))}
             </div>
@@ -181,11 +219,27 @@ export default function LineList() {
 
         {selectedBatch && (
           <div className="bg-white rounded-xl shadow p-6">
-            <h2 className="font-semibold text-gray-700 mb-4">
-              Entries — Batch{" "}
-              <span className="font-mono text-sm">{selectedBatch.slice(0, 8)}…</span>
-              <span className="text-gray-400 text-sm ml-2">({total})</span>
-            </h2>
+            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+              <h2 className="font-semibold text-gray-700">
+                Entries — Batch{" "}
+                <span className="font-mono text-sm">{selectedBatch.slice(0, 8)}…</span>
+                <span className="text-gray-400 text-sm ml-2">({total})</span>
+              </h2>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleExport}
+                  className="text-xs bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded"
+                >
+                  Export CSV
+                </button>
+                <button
+                  onClick={handleDeleteBatch}
+                  className="text-xs bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded"
+                >
+                  Delete Batch
+                </button>
+              </div>
+            </div>
 
             <SearchFilter
               onSearch={handleSearch}

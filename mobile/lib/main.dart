@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'providers/auth_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/iso_detail_screen.dart';
 import 'screens/iso_list_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/scan_screen.dart';
@@ -63,6 +64,11 @@ class _PipingQcAppState extends State<PipingQcApp> {
         GoRoute(
           path: '/iso',
           builder: (context, state) => const IsoListScreen(),
+        ),
+        GoRoute(
+          path: '/iso/:id',
+          builder: (context, state) =>
+              IsoDetailScreen(isoId: state.pathParameters['id']!),
         ),
         GoRoute(
           path: '/scan',

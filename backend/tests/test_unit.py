@@ -180,3 +180,59 @@ class TestAnomalyDetector:
         assert "missing_critical_fields" in types
         assert "pms_coverage_gap" in types
         assert res["risk_score"] == 45.0
+
+
+class TestPhase2Helpers:
+    def test_parse_pipe_size_inches(self):
+        from app.services.rule_engine import parse_pipe_size_inches
+
+        assert parse_pipe_size_inches('4"') == 4.0
+        assert parse_pipe_size_inches("DN100") == 4.0
+        assert parse_pipe_size_inches('1/2"') == 0.5
+        assert parse_pipe_size_inches('1-1/2"') == 1.5
+        assert parse_pipe_size_inches("invalid") is None
+
+    def test_is_size_in_range(self):
+        from app.services.rule_engine import is_size_in_range
+
+        assert is_size_in_range('4"', '1"-12"') is True
+        assert is_size_in_range('16"', '1"-12"') is False
+        assert is_size_in_range("DN50", '1"-6"') is True
+        assert is_size_in_range('1-1/2"', '1"-4"') is True
+        assert is_size_in_range('6"', '2", 4", 6"') is True
+        assert is_size_in_range('8"', '2", 4", 6"') is False
+        assert is_size_in_range('4"', ">=2\"") is True
+        assert is_size_in_range('1"', ">=2\"") is False
+        assert is_size_in_range('4"', "") is None
+
+    def test_sanitize_filename(self):
+        from app.utils.file_utils import sanitize_filename
+
+        assert sanitize_filename("../../etc/passwd.pdf") == "passwd.pdf"
+        assert ".." not in sanitize_filename("bad/path/my:file.xlsx")
+        assert len(sanitize_filename("a" * 300 + ".pdf")) <= 200
+
+
+class TestPhase3Security:
+    def test_rate_limiter_blocks_after_max_attempts(self):
+        from app.core.rate_limit import SlidingWindowRateLimiter
+
+        limiter = SlidingWindowRateLimiter(max_attempts=2, window_seconds=60)
+        assert limiter.allow("ip:alice")[0] is True
+        assert limiter.allow("ip:alice")[0] is True
+        allowed, retry_after = limiter.allow("ip:alice")
+        assert allowed is False
+        assert retry_after >= 1
+        assert limiter.allow("ip:bob")[0] is True
+        limiter.reset("ip:alice")
+        assert limiter.allow("ip:alice")[0] is True
+
+    def test_refresh_token_generation_and_hashing(self):
+        from app.core.security import generate_refresh_token, hash_token
+
+        t1 = generate_refresh_token()
+        t2 = generate_refresh_token()
+        assert t1 != t2
+        assert len(hash_token(t1)) == 64
+        assert hash_token(t1) == hash_token(t1)
+        assert hash_token(t1) != t1
