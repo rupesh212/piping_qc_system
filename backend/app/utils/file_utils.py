@@ -49,12 +49,37 @@ def _detect_magic(header: bytes) -> set[str]:
     return set()
 
 
+def sanitize_filename(filename: str | None, max_length: int = 200) -> str:
+    """Strip directory components, control chars, and cap length for safe storage/headers."""
+    name = Path(filename or "upload").name
+    cleaned = "".join(ch if (ch.isalnum() or ch in "._- ") else "_" for ch in name).strip()
+    if not cleaned:
+        cleaned = "upload"
+    if len(cleaned) > max_length:
+        stem = Path(cleaned).stem[: max_length - len(Path(cleaned).suffix)]
+        cleaned = f"{stem}{Path(cleaned).suffix}"
+    return cleaned
+
+
+def remove_file_safe(file_path: str | None) -> None:
+    """Best-effort removal of an uploaded file on disk."""
+    if not file_path:
+        return
+    try:
+        path = Path(file_path)
+        if path.is_file():
+            path.unlink()
+    except OSError:
+        pass
+
+
 def save_upload_file(upload_file: UploadFile, subfolder: str) -> str:
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     dest_dir = Path(settings.UPLOAD_DIR) / subfolder
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    ext = Path(upload_file.filename).suffix
+    safe_name = sanitize_filename(upload_file.filename)
+    ext = Path(safe_name).suffix.lower()
     unique_name = f"{uuid.uuid4()}{ext}"
     dest_path = dest_dir / unique_name
 
@@ -64,7 +89,7 @@ def save_upload_file(upload_file: UploadFile, subfolder: str) -> str:
             size += len(chunk)
             if size > max_bytes:
                 f.close()
-                os.remove(dest_path)
+                remove_file_safe(str(dest_path))
                 raise HTTPException(
                     status_code=413,
                     detail=f"File too large. Max {settings.MAX_UPLOAD_SIZE_MB} MB.",

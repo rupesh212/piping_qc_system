@@ -22,6 +22,22 @@ class ISOOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ISODetailOut(ISOOut):
+    raw_ocr_text: Optional[str] = None
+
+
+class ISOUpdate(BaseModel):
+    project_name: Optional[str] = None
+    line_number: Optional[str] = None
+    pipe_size: Optional[str] = None
+    spec: Optional[str] = None
+    weld_count: Optional[int] = None
+
+
+class BatchValidateRequest(BaseModel):
+    iso_ids: Optional[list[UUID]] = None
+
+
 class ISOListOut(BaseModel):
     total: int
     skip: int
