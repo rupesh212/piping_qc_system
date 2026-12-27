@@ -26,6 +26,8 @@ class _IsoListScreenState extends State<IsoListScreen> {
   bool _loadingMore = false;
   bool _hasMore = true;
   bool _usingOfflineCache = false;
+  int _pendingUpdatesCount = 0;
+  bool _syncingPending = false;
   String? _errorMessage;
 
   @override
@@ -39,6 +41,58 @@ class _IsoListScreenState extends State<IsoListScreen> {
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshPendingCount() async {
+    final pending = await _offlineCache.loadPendingUpdates();
+    if (mounted) {
+      setState(() => _pendingUpdatesCount = pending.length);
+    }
+  }
+
+  Future<void> _syncPendingUpdates() async {
+    if (_syncingPending) return;
+    setState(() => _syncingPending = true);
+    final api = context.read<AuthProvider>().apiService;
+    try {
+      final queue = await _offlineCache.loadPendingUpdates();
+      final failed = <Map<String, dynamic>>[];
+      int synced = 0;
+      for (final item in queue) {
+        final isoId = item['iso_id']?.toString();
+        final payload = (item['payload'] as Map?)?.cast<String, dynamic>();
+        if (isoId == null || payload == null) continue;
+        try {
+          await api.updateISO(isoId, payload);
+          synced++;
+        } catch (_) {
+          failed.add(item);
+        }
+      }
+      await _offlineCache.clearPendingUpdates();
+      for (final item in failed) {
+        final isoId = item['iso_id']?.toString();
+        final payload = (item['payload'] as Map?)?.cast<String, dynamic>();
+        if (isoId != null && payload != null) {
+          await _offlineCache.enqueuePendingUpdate(isoId, payload);
+        }
+      }
+      if (mounted) {
+        setState(() => _pendingUpdatesCount = failed.length);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              failed.isEmpty
+                  ? 'Synced $synced offline edit(s)'
+                  : 'Synced $synced edit(s); ${failed.length} still pending',
+            ),
+          ),
+        );
+      }
+      if (synced > 0) _loadData(refresh: true);
+    } finally {
+      if (mounted) setState(() => _syncingPending = false);
+    }
   }
 
   Future<void> _loadData({bool refresh = false}) async {
@@ -56,6 +110,7 @@ class _IsoListScreenState extends State<IsoListScreen> {
     });
 
     final api = context.read<AuthProvider>().apiService;
+    await _refreshPendingCount();
     try {
       final search = _searchController.text.trim();
       final result = await api.getISOList(
@@ -178,6 +233,29 @@ class _IsoListScreenState extends State<IsoListScreen> {
                         _errorMessage!,
                         style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_pendingUpdatesCount > 0)
+            Material(
+              color: Colors.blue.shade50,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.sync, size: 18, color: Colors.blue.shade800),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$_pendingUpdatesCount offline edit(s) pending sync',
+                        style: TextStyle(fontSize: 12, color: Colors.blue.shade900),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _syncingPending ? null : _syncPendingUpdates,
+                      child: Text(_syncingPending ? 'Syncing…' : 'Sync'),
                     ),
                   ],
                 ),

@@ -71,22 +71,7 @@ namespace PipingQCPlugin
         {
             EnsureAuthenticated();
             var url = $"{_baseUrl}/api/v1/iso/navisworks-sync";
-
-            HttpResponseMessage response;
-            try
-            {
-                response = await _client.GetAsync(url).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                throw new HttpRequestException($"Network error syncing with Navisworks endpoint: {ex.Message}", ex);
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                throw new HttpRequestException($"Navisworks sync failed with status {(int)response.StatusCode}: {errorBody}");
-            }
+            HttpResponseMessage response = await SendWithRefreshAsync(() => _client.GetAsync(url), "Navisworks sync").ConfigureAwait(false);
 
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var result = JsonConvert.DeserializeObject<NavisworksSyncResponse>(body);
@@ -100,22 +85,7 @@ namespace PipingQCPlugin
         {
             EnsureAuthenticated();
             var url = $"{_baseUrl}/api/v1/iso/?skip={skip}&limit={limit}";
-
-            HttpResponseMessage response;
-            try
-            {
-                response = await _client.GetAsync(url).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                throw new HttpRequestException($"Network error fetching ISO list: {ex.Message}", ex);
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                throw new HttpRequestException($"GetISOList failed with status {(int)response.StatusCode}: {errorBody}");
-            }
+            HttpResponseMessage response = await SendWithRefreshAsync(() => _client.GetAsync(url), "GetISOList").ConfigureAwait(false);
 
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var result = JsonConvert.DeserializeObject<ISOListResponse>(body);
@@ -129,22 +99,7 @@ namespace PipingQCPlugin
         {
             EnsureAuthenticated();
             var url = $"{_baseUrl}/api/v1/iso/{isoId}/validate";
-
-            HttpResponseMessage response;
-            try
-            {
-                response = await _client.PostAsync(url, null).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                throw new HttpRequestException($"Network error validating ISO {isoId}: {ex.Message}", ex);
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                throw new HttpRequestException($"ValidateISO failed with status {(int)response.StatusCode}: {errorBody}");
-            }
+            HttpResponseMessage response = await SendWithRefreshAsync(() => _client.PostAsync(url, null), $"ValidateISO {isoId}").ConfigureAwait(false);
 
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var result = JsonConvert.DeserializeObject<ValidationResponse>(body);
@@ -158,26 +113,41 @@ namespace PipingQCPlugin
         {
             EnsureAuthenticated();
             var url = $"{_baseUrl}/api/v1/dashboard/summary";
+            HttpResponseMessage response = await SendWithRefreshAsync(() => _client.GetAsync(url), "GetDashboardSummary").ConfigureAwait(false);
 
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var result = JsonConvert.DeserializeObject<DashboardSummary>(body);
+            return result ?? new DashboardSummary();
+        }
+
+        private async Task<HttpResponseMessage> SendWithRefreshAsync(Func<Task<HttpResponseMessage>> send, string operation)
+        {
             HttpResponseMessage response;
             try
             {
-                response = await _client.GetAsync(url).ConfigureAwait(false);
+                response = await send().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                throw new HttpRequestException($"Network error fetching dashboard summary: {ex.Message}", ex);
+                throw new HttpRequestException($"Network error during {operation}: {ex.Message}", ex);
+            }
+
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && !string.IsNullOrEmpty(_refreshToken))
+            {
+                bool refreshed = await RefreshAccessTokenAsync().ConfigureAwait(false);
+                if (refreshed)
+                {
+                    response = await send().ConfigureAwait(false);
+                }
             }
 
             if (!response.IsSuccessStatusCode)
             {
                 var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                throw new HttpRequestException($"GetDashboardSummary failed with status {(int)response.StatusCode}: {errorBody}");
+                throw new HttpRequestException($"{operation} failed with status {(int)response.StatusCode}: {errorBody}");
             }
 
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            var result = JsonConvert.DeserializeObject<DashboardSummary>(body);
-            return result ?? new DashboardSummary();
+            return response;
         }
 
         /// <summary>

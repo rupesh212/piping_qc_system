@@ -81,5 +81,41 @@ void main() {
       expect(captured.url.path, '/api/v1/iso/');
       expect(captured.url.queryParameters['search'], 'L-1');
     });
+
+    test('getMe refreshes expired token once on 401 and retries', () async {
+      int meCalls = 0;
+      bool refreshed = false;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/v1/auth/refresh') {
+          refreshed = true;
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fresh-jwt',
+              'refresh_token': 'rt-2',
+            }),
+            200,
+          );
+        }
+        meCalls++;
+        if (meCalls == 1) {
+          return http.Response(jsonEncode({'detail': 'Token expired'}), 401);
+        }
+        expect(request.headers['Authorization'], 'Bearer fresh-jwt');
+        return http.Response(
+          jsonEncode({'username': 'qa_eng', 'role': 'qa'}),
+          200,
+        );
+      });
+
+      final api = ApiService(baseUrl: 'http://example.test', client: client)
+        ..setToken('stale-jwt', refreshToken: 'rt-1');
+      final me = await api.getMe();
+
+      expect(refreshed, isTrue);
+      expect(meCalls, 2);
+      expect(api.token, 'fresh-jwt');
+      expect(api.refreshToken, 'rt-2');
+      expect(me['username'], 'qa_eng');
+    });
   });
 }

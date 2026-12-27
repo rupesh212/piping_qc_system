@@ -8,6 +8,7 @@ import '../services/api_service.dart';
 
 class AuthProvider extends ChangeNotifier {
   static const _tokenKey = 'auth_token';
+  static const _refreshTokenKey = 'auth_refresh_token';
   static const _userKey = 'auth_user';
   static const _defaultBaseUrl = 'http://10.0.2.2:8000';
 
@@ -16,6 +17,7 @@ class AuthProvider extends ChangeNotifier {
   bool _isAuthenticated = false;
   Map<String, dynamic>? _user;
   String? _token;
+  String? _refreshToken;
   ApiService? _apiService;
 
   bool get isAuthenticated => _isAuthenticated;
@@ -23,8 +25,22 @@ class AuthProvider extends ChangeNotifier {
   String? get token => _token;
 
   ApiService get apiService {
-    _apiService ??= ApiService(baseUrl: _defaultBaseUrl);
+    _apiService ??= _createApiService(_defaultBaseUrl);
     return _apiService!;
+  }
+
+  ApiService _createApiService(String url) {
+    return ApiService(
+      baseUrl: url,
+      onTokensRefreshed: (access, refresh) async {
+        _token = access;
+        _refreshToken = refresh;
+        await _storage.write(key: _tokenKey, value: access);
+        if (refresh != null && refresh.isNotEmpty) {
+          await _storage.write(key: _refreshTokenKey, value: refresh);
+        }
+      },
+    );
   }
 
   /// Called once at app start to restore persisted session.
@@ -32,21 +48,21 @@ class AuthProvider extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedUrl = prefs.getString('api_url') ?? _defaultBaseUrl;
-      _apiService = ApiService(baseUrl: savedUrl);
+      _apiService = _createApiService(savedUrl);
 
       final storedToken = await _storage.read(key: _tokenKey);
+      final storedRefresh = await _storage.read(key: _refreshTokenKey);
       final storedUserJson = await _storage.read(key: _userKey);
 
       if (storedToken != null && storedToken.isNotEmpty) {
         _token = storedToken;
-        _apiService!.setToken(storedToken);
+        _refreshToken = storedRefresh;
+        _apiService!.setToken(storedToken, refreshToken: storedRefresh);
 
         if (storedUserJson != null) {
           _user = jsonDecode(storedUserJson) as Map<String, dynamic>;
         }
 
-        // Validate the token against the protected /auth/me endpoint.
-        // If the server is unreachable we keep the session alive optimistically.
         try {
           final profile = await _apiService!.getMe();
           _user = profile;
@@ -56,7 +72,6 @@ class AuthProvider extends ChangeNotifier {
           if (e.statusCode == 401) {
             await _clearStoredSession();
           } else {
-            // Server error or network error — keep session; user can retry.
             _isAuthenticated = true;
           }
         } catch (_) {
@@ -73,29 +88,26 @@ class AuthProvider extends ChangeNotifier {
   Future<void> updateBaseUrl(String url) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('api_url', url);
-    final updated = ApiService(baseUrl: url);
+    final updated = _createApiService(url);
     if (_token != null) {
-      updated.setToken(_token!);
+      updated.setToken(_token!, refreshToken: _refreshToken);
     }
     _apiService = updated;
     notifyListeners();
   }
 
   /// Authenticate with username / password.
-  ///
-  /// Throws [ApiException] on network/server errors.
-  /// Returns `false` if credentials were wrong but request succeeded.
   Future<bool> login(String username, String password, {String? baseUrl}) async {
     final url = baseUrl ?? _defaultBaseUrl;
-    _apiService = ApiService(baseUrl: url);
+    _apiService = _createApiService(url);
 
-    // Save the URL so it persists across restarts.
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('api_url', url);
 
     final success = await _apiService!.login(username, password);
     if (success) {
       _token = _apiService!.token;
+      _refreshToken = _apiService!.refreshToken;
       try {
         _user = await _apiService!.getMe();
       } catch (_) {
@@ -105,26 +117,31 @@ class AuthProvider extends ChangeNotifier {
 
       if (_token != null) {
         await _storage.write(key: _tokenKey, value: _token);
-        await _storage.write(
-            key: _userKey, value: jsonEncode(_user));
+        if (_refreshToken != null) {
+          await _storage.write(key: _refreshTokenKey, value: _refreshToken);
+        }
+        await _storage.write(key: _userKey, value: jsonEncode(_user));
       }
       notifyListeners();
     }
     return success;
   }
 
-  /// Clear session state and secure storage.
+  /// Revoke server refresh token and clear local secure storage.
   Future<void> logout() async {
+    await _apiService?.logoutServer();
     _apiService?.clearToken();
     await _clearStoredSession();
     _isAuthenticated = false;
     _user = null;
     _token = null;
+    _refreshToken = null;
     notifyListeners();
   }
 
   Future<void> _clearStoredSession() async {
     await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _refreshTokenKey);
     await _storage.delete(key: _userKey);
   }
 }
