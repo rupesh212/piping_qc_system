@@ -67,6 +67,12 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements-dev.txt
 
+      - name: Security audit (advisory)
+        continue-on-error: true
+        run: |
+          pip install --no-cache-dir -q pip-audit
+          pip-audit -r requirements.txt
+
       - name: Syntax check (all Python files)
         run: |
           python -m py_compile $(find app -name "*.py") seed.py

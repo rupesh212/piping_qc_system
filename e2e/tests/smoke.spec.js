@@ -10,7 +10,7 @@ test("login, navigate core QC views, and logout", async ({ page }) => {
   await page.getByRole("button", { name: /sign in|login/i }).click();
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByText(/Piping QA\/QC/i)).toBeVisible();
+  await expect(page.getByText(/Piping QA\/QC/i).first()).toBeVisible();
 
   await page.goto("/iso");
   await expect(page.getByRole("heading", { name: /ISO Upload/i })).toBeVisible();
@@ -20,6 +20,12 @@ test("login, navigate core QC views, and logout", async ({ page }) => {
 
   await page.goto("/pms");
   await expect(page.getByRole("heading", { name: /PMS/i })).toBeVisible();
+
+  const logoutBtn = page.getByRole("button", { name: /^logout$/i });
+  if (await logoutBtn.isVisible()) {
+    await logoutBtn.click();
+    await expect(page).toHaveURL(/\/login$/);
+  }
 });
 
 test("mobile navigation drawer toggles cleanly", async ({ page, isMobile }) => {

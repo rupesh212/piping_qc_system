@@ -548,3 +548,185 @@ def test_batch_b_pdf_metrics_and_bom_import(client, admin_headers):
     assert imp.json()["imported"] == 2
     assert len(client.get(f"/api/v1/iso/{iso_id}/bom", headers=headers).json()) == 2
     assert client.delete(f"/api/v1/iso/{iso_id}", headers=headers).status_code == 200
+
+
+def test_users_crud_and_guards(client, admin_headers):
+    headers, admin_id, _ = admin_headers
+    suffix = uuid.uuid4().hex[:6]
+    created = client.post(
+        "/api/v1/auth/register",
+        headers=headers,
+        json={
+            "username": f"qa_{suffix}",
+            "email": f"qa_{suffix}@example.com",
+            "password": "StrongPassword123!",
+            "role": "qa",
+        },
+    )
+    assert created.status_code == 200, created.text
+    uid = created.json()["id"]
+    dup = client.post(
+        "/api/v1/auth/register",
+        headers=headers,
+        json={
+            "username": f"qa_{suffix}",
+            "email": f"qa2_{suffix}@example.com",
+            "password": "StrongPassword123!",
+            "role": "qa",
+        },
+    )
+    assert dup.status_code == 400
+
+    # List & get
+    listed = client.get("/api/v1/users/?skip=0&limit=50", headers=headers)
+    assert listed.status_code == 200 and any(u["id"] == uid for u in listed.json())
+    assert client.get(f"/api/v1/users/{uid}", headers=headers).status_code == 200
+    assert client.get(f"/api/v1/users/{uuid.uuid4()}", headers=headers).status_code == 404
+
+    # Patch role + missing user
+    patched = client.patch(f"/api/v1/users/{uid}", headers=headers, json={"role": "site"})
+    assert patched.status_code == 200 and patched.json()["role"] == "site"
+    assert client.patch(f"/api/v1/users/{uuid.uuid4()}", headers=headers, json={"role": "qa"}).status_code == 404
+
+    # Deactivate guards & happy path
+    assert client.delete(f"/api/v1/users/{admin_id}", headers=headers).status_code == 400
+    assert client.delete(f"/api/v1/users/{uuid.uuid4()}", headers=headers).status_code == 404
+    deact = client.delete(f"/api/v1/users/{uid}", headers=headers)
+    assert deact.status_code == 200 and deact.json()["is_active"] is False
+    assert client.delete(f"/api/v1/users/{uid}", headers=headers).status_code == 400
+
+
+def test_dashboard_endpoints_and_pms_management(client, admin_headers):
+    headers, admin_id, _ = admin_headers
+    suffix = uuid.uuid4().hex[:6].upper()
+    line_no = f"L-DASH-{suffix}"
+    spec_code = f"D{suffix[:4]}"
+
+    # PMS upload, list, search, 404, delete
+    pms_bytes = _make_xlsx_bytes(
+        ["Spec Code", "Material", "Rating", "Size Range", "End Connection"],
+        [[spec_code, "Carbon Steel", "150#", '1"-12"', "BW"]],
+    )
+    up = client.post(
+        "/api/v1/pms/upload",
+        headers=headers,
+        files={"file": ("pms.xlsx", pms_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert up.status_code == 200, up.text
+    pms_batch = up.json()["batch_id"]
+
+    batches = client.get("/api/v1/pms/", headers=headers)
+    assert batches.status_code == 200 and any(b["batch_id"] == pms_batch for b in batches.json())
+
+    search_res = client.get(f"/api/v1/pms/{pms_batch}?search={spec_code}", headers=headers)
+    assert search_res.status_code == 200 and search_res.json()["total"] == 1
+    assert client.get(f"/api/v1/pms/nonexistent-{suffix}", headers=headers).status_code == 404
+    assert client.delete(f"/api/v1/pms/nonexistent-{suffix}", headers=headers).status_code == 404
+
+    # Empty PMS file returns 422
+    empty_bytes = _make_xlsx_bytes(["Spec Code", "Material", "Rating"], [])
+    bad_up = client.post(
+        "/api/v1/pms/upload",
+        headers=headers,
+        files={"file": ("empty.xlsx", empty_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert bad_up.status_code == 422
+
+    # Populate ISO + LineList + fail result for dashboard endpoints
+    db = SessionLocal()
+    try:
+        iso = ISODrawing(
+            file_name=f"dash_{suffix}.pdf",
+            file_path="/tmp/dash.pdf",
+            uploaded_by=admin_id,
+            line_number=line_no,
+            pipe_size='4"',
+            spec=spec_code,
+            status=ISOStatus.processed,
+        )
+        ll = LineListEntry(
+            batch_id=f"ll-dash-{suffix}",
+            line_number=line_no,
+            pipe_size='6"',
+            spec=spec_code,
+            validation_status=ValidationStatus.mismatch,
+        )
+        db.add_all([iso, ll])
+        db.commit()
+        db.refresh(iso)
+        vr = ValidationResult(
+            iso_id=iso.id,
+            rule_name="size_match",
+            result=RuleResult.fail,
+            message="Size mismatch",
+        )
+        db.add(vr)
+        db.commit()
+        iso_id = str(iso.id)
+    finally:
+        db.close()
+
+    assert client.get("/api/v1/dashboard/summary", headers=headers).status_code == 200
+    errs = client.get("/api/v1/dashboard/errors?limit=10", headers=headers)
+    assert errs.status_code == 200 and any(e["line_number"] == line_no for e in errs.json())
+    ls = client.get("/api/v1/dashboard/line-status", headers=headers)
+    assert ls.status_code == 200 and any(r["iso_id"] == iso_id and r["error_count"] >= 1 for r in ls.json())
+    anom = client.get("/api/v1/dashboard/anomaly-report", headers=headers)
+    assert anom.status_code == 200 and "summary" in anom.json()
+
+    # Clean up
+    assert client.delete(f"/api/v1/iso/{iso_id}", headers=headers).status_code == 200
+    assert client.delete(f"/api/v1/pms/{pms_batch}", headers=headers).status_code == 200
+    db = SessionLocal()
+    try:
+        db.query(LineListEntry).filter(LineListEntry.batch_id == f"ll-dash-{suffix}").delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_ocr_worker_success_and_missing_iso(admin_headers):
+    from unittest.mock import MagicMock, patch
+    from app.services.ocr_parsers import OCRResult
+    from app.services.ocr_worker import process_iso_ocr_job
+
+    _, admin_id, _ = admin_headers
+    assert process_iso_ocr_job(uuid.uuid4()) is False
+
+    db = SessionLocal()
+    try:
+        iso = ISODrawing(
+            file_name="worker_ok.pdf",
+            file_path="/tmp/worker_ok.pdf",
+            uploaded_by=admin_id,
+            status=ISOStatus.queued,
+        )
+        db.add(iso)
+        db.commit()
+        db.refresh(iso)
+        iso_id = iso.id
+    finally:
+        db.close()
+
+    fake_parser = MagicMock()
+    fake_parser.name = "tesseract"
+    fake_parser.extract.return_value = OCRResult(
+        raw_text="LINE NO: 4\"-PW-200-A1A",
+        fields={"line_number": "4\"-PW-200-A1A", "pipe_size": '4"', "spec": "A1A", "revision": "B"},
+        confidence={"overall": 0.91},
+        provider="tesseract",
+    )
+    with patch("app.services.ocr_worker.get_ocr_parser", return_value=fake_parser):
+        assert process_iso_ocr_job(iso_id, user_id=admin_id) is True
+
+    db = SessionLocal()
+    try:
+        row = db.query(ISODrawing).filter(ISODrawing.id == iso_id).first()
+        assert row.status == ISOStatus.processed
+        assert row.line_number == "4\"-PW-200-A1A"
+        assert row.revision == "B"
+        db.delete(row)
+        db.commit()
+    finally:
+        db.close()
+
