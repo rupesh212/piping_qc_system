@@ -26,7 +26,7 @@ jobs:
         working-directory: frontend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v7
@@ -58,7 +58,7 @@ jobs:
     name: Docker Build (frontend)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build frontend image
         run: docker build -t piping-qc-frontend ./frontend
       - name: Smoke test nginx container
