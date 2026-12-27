@@ -33,6 +33,9 @@ updates:
       # Tailwind CSS v4 removes the built-in PostCSS plugin (requires @tailwindcss/postcss and CSS @theme migration).
       - dependency-name: "tailwindcss"
         update-types: ["version-update:semver-major"]
+      # @testing-library/jest-dom 8.x requires Vitest 5 and Node >=22; keep on 6.x with Vitest 2 / Node 20.
+      - dependency-name: "@testing-library/jest-dom"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
