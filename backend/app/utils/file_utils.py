@@ -75,6 +75,23 @@ def save_upload_file(upload_file: UploadFile, subfolder: str) -> str:
 
 
 def validate_file_type(upload_file: UploadFile, allowed_types: set[str]) -> None:
+    ext = Path(upload_file.filename or "").suffix.lower()
+    allowed_for_ext = _EXT_TO_CONTENT_TYPES.get(ext, set())
+
+    header = upload_file.file.read(_PEEK_SIZE)
+    upload_file.file.seek(0)
+    detected = _detect_magic(header) if header else set()
+
+    # Clients like curl/mobile HTTP libraries often send application/octet-stream.
+    # Accept it only when BOTH the extension and magic bytes match an allowed type.
+    if upload_file.content_type == "application/octet-stream":
+        if allowed_for_ext & allowed_types and detected & allowed_for_ext & allowed_types:
+            return
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported file type '{upload_file.content_type}'. Allowed: {allowed_types}",
+        )
+
     # 1. Check client-supplied content-type
     if upload_file.content_type not in allowed_types:
         raise HTTPException(
@@ -83,8 +100,6 @@ def validate_file_type(upload_file: UploadFile, allowed_types: set[str]) -> None
         )
 
     # 2. Validate file extension is consistent with content-type
-    ext = Path(upload_file.filename or "").suffix.lower()
-    allowed_for_ext = _EXT_TO_CONTENT_TYPES.get(ext, set())
     if allowed_for_ext and upload_file.content_type not in allowed_for_ext:
         raise HTTPException(
             status_code=415,
@@ -94,16 +109,12 @@ def validate_file_type(upload_file: UploadFile, allowed_types: set[str]) -> None
             ),
         )
 
-    # 3. Inspect magic bytes (read peek, then seek back)
-    header = upload_file.file.read(_PEEK_SIZE)
-    upload_file.file.seek(0)
-    if header:
-        detected = _detect_magic(header)
-        if detected and upload_file.content_type not in detected:
-            raise HTTPException(
-                status_code=415,
-                detail=(
-                    f"File content does not match declared type "
-                    f"'{upload_file.content_type}'."
-                ),
-            )
+    # 3. Inspect magic bytes
+    if detected and upload_file.content_type not in detected:
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                f"File content does not match declared type "
+                f"'{upload_file.content_type}'."
+            ),
+        )

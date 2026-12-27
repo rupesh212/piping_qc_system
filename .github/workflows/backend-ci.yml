@@ -222,7 +222,7 @@ jobs:
           "
           RESPONSE=$(curl -sf -X POST http://localhost:8000/api/v1/linelist/upload \
             -H "Authorization: Bearer $TOKEN" \
-            -F "file=@/tmp/test_linelist.xlsx")
+            -F "file=@/tmp/test_linelist.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           echo $RESPONSE | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
@@ -246,7 +246,7 @@ jobs:
           "
           RESPONSE=$(curl -sf -X POST http://localhost:8000/api/v1/pms/upload \
             -H "Authorization: Bearer $TOKEN" \
-            -F "file=@/tmp/test_pms.xlsx")
+            -F "file=@/tmp/test_pms.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           echo $RESPONSE | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
