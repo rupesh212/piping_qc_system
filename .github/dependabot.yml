@@ -12,6 +12,15 @@ updates:
       # @vitejs/plugin-react >=5 requires Vite >=6 (6.x requires Vite 8); keep on 4.x with Vite 5.
       - dependency-name: "@vitejs/plugin-react"
         update-types: ["version-update:semver-major"]
+      # Keep React 18 packages aligned until a coordinated React 19 upgrade PR (avoids peer ERESOLVE).
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react-dom"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
