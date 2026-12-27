@@ -304,3 +304,100 @@ class TestPhase4OCRAndQR:
         svg = generate_qr_svg("piping-qc://iso/test-id")
         assert b"<svg" in svg
         assert b"</svg>" in svg
+
+
+class TestBatchBServices:
+    def test_generate_qc_report_pdf(self):
+        from app.services.pdf_service import generate_qc_report_pdf
+
+        pdf_bytes = generate_qc_report_pdf(
+            summary={
+                "total_isos": 1,
+                "total_validations": 2,
+                "pass_count": 1,
+                "warning_count": 0,
+                "total_errors": 1,
+                "pass_rate": 50.0,
+            },
+            isos=[
+                {
+                    "file_name": "iso_1.pdf",
+                    "project_name": "Plant-A",
+                    "line_number": "L-100",
+                    "pipe_size": '4"',
+                    "spec": "A1B",
+                    "revision": "0",
+                    "status": "processed",
+                }
+            ],
+            validations=[
+                {
+                    "line_number": "L-100",
+                    "spec": "A1B",
+                    "rule_name": "spec_match",
+                    "result": "pass",
+                    "message": "Spec matches.",
+                },
+                {
+                    "line_number": "L-100",
+                    "spec": "A1B",
+                    "rule_name": "size_match",
+                    "result": "fail",
+                    "message": "Size mismatch.",
+                },
+            ],
+            project_name="Plant-A",
+        )
+        assert pdf_bytes.startswith(b"%PDF")
+        assert len(pdf_bytes) > 500
+
+    def test_parse_bom_entries_csv_and_missing_col(self):
+        from app.services.excel_service import parse_bom_entries
+
+        csv_data = "Item #,Component,Size,Spec,Material,Qty\n1,Pipe,4\",a1b,Carbon Steel,3\n2,Elbow,4\",a1b,Carbon Steel,2\n"
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv") as f:
+            f.write(csv_data)
+            f.flush()
+            rows = parse_bom_entries(f.name)
+        assert len(rows) == 2
+        assert rows[0]["component_type"] == "Pipe"
+        assert rows[0]["spec"] == "A1B"
+        assert rows[0]["quantity"] == 3
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv") as f:
+            f.write("Foo,Bar\n1,2\n")
+            f.flush()
+            with pytest.raises(ValueError, match="component_type"):
+                parse_bom_entries(f.name)
+
+    def test_metrics_registry_renders_prometheus(self):
+        from app.core.metrics import MetricsRegistry
+
+        reg = MetricsRegistry()
+        reg.record_http("GET", "/health", 200, 0.012)
+        reg.record_ocr_job("processed")
+        out = reg.render_prometheus()
+        assert 'http_requests_total{method="GET",path="/health",status="200"} 1' in out
+        assert 'ocr_jobs_total{status="processed"} 1' in out
+
+    def test_local_storage_backend_round_trip_and_traversal_guard(self):
+        from app.services.storage import LocalStorageBackend, get_storage_backend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = LocalStorageBackend(base_dir=tmp)
+            saved = store.save_bytes("iso/test.txt", b"hello-qc")
+            assert "test.txt" in saved
+            assert store.read_bytes("iso/test.txt") == b"hello-qc"
+            store.delete("iso/test.txt")
+            with pytest.raises(ValueError, match="Unsafe storage key"):
+                store.save_bytes("../../escape.txt", b"bad")
+
+        assert isinstance(get_storage_backend("local"), LocalStorageBackend)
+        with pytest.raises(ValueError, match="Unsupported storage backend"):
+            get_storage_backend("gcs_invalid")
+
+    def test_create_rate_limiter_defaults_to_in_memory(self):
+        from app.core.rate_limit import SlidingWindowRateLimiter, create_rate_limiter
+
+        limiter = create_rate_limiter(max_attempts=2, window_seconds=30, redis_url="")
+        assert isinstance(limiter, SlidingWindowRateLimiter)

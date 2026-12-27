@@ -494,3 +494,57 @@ def test_phase4_revisions_routing_bom_welds_qr_and_worker(client, admin_headers)
         db.commit()
     finally:
         db.close()
+
+
+def test_batch_b_pdf_metrics_and_bom_import(client, admin_headers):
+    headers, admin_id, _ = admin_headers
+    from app.config import settings
+
+    # PDF QA/QC dossier export
+    pdf_res = client.get("/api/v1/reports/qc-report?format=pdf", headers=headers)
+    assert pdf_res.status_code == 200, pdf_res.text
+    assert "application/pdf" in pdf_res.headers["content-type"]
+    assert pdf_res.content.startswith(b"%PDF")
+
+    # Metrics endpoint (unprotected when token empty, Bearer-protected when set)
+    m_res = client.get("/metrics")
+    assert m_res.status_code == 200
+    assert "http_requests_total" in m_res.text
+
+    orig_token = settings.METRICS_TOKEN
+    settings.METRICS_TOKEN = "metrics-secret"
+    try:
+        assert client.get("/metrics").status_code == 401
+        ok = client.get("/metrics", headers={"Authorization": "Bearer metrics-secret"})
+        assert ok.status_code == 200
+    finally:
+        settings.METRICS_TOKEN = orig_token
+
+    # BOM bulk CSV import
+    db = SessionLocal()
+    try:
+        iso = ISODrawing(
+            file_name="bom_import_iso.pdf",
+            file_path="/tmp/bom_import_iso.pdf",
+            uploaded_by=admin_id,
+            project_name="Proj-BOM",
+            spec="A1B",
+            status=ISOStatus.processed,
+        )
+        db.add(iso)
+        db.commit()
+        db.refresh(iso)
+        iso_id = str(iso.id)
+    finally:
+        db.close()
+
+    csv_bytes = b'Item,Component,Size,Material,Qty\n1,Pipe,4",Carbon Steel,4\n2,Valve,4",Carbon Steel,1\n'
+    imp = client.post(
+        f"/api/v1/iso/{iso_id}/bom/import",
+        headers=headers,
+        files={"file": ("bom.csv", csv_bytes, "text/csv")},
+    )
+    assert imp.status_code == 200, imp.text
+    assert imp.json()["imported"] == 2
+    assert len(client.get(f"/api/v1/iso/{iso_id}/bom", headers=headers).json()) == 2
+    assert client.delete(f"/api/v1/iso/{iso_id}", headers=headers).status_code == 200

@@ -153,3 +153,74 @@ def parse_pms(file_path: str) -> list[dict[str, Any]]:
         entries.append(entry)
 
     return entries
+
+
+def parse_bom_entries(file_path: str) -> list[dict]:
+    """
+    Parse Bill of Materials entries from CSV or Excel (.xlsx/.xls).
+    Required column: component_type (aliases: component, type, item_type).
+    """
+    if file_path.lower().endswith(".csv"):
+        df = pd.read_csv(file_path)
+    else:
+        df = _read_excel(file_path)
+
+    df.columns = [_normalize_col(c) for c in df.columns]
+    df = df.dropna(how="all")
+
+    col_map = {
+        "item_no": ["item_no", "item", "item_number", "no", "pos"],
+        "component_type": ["component_type", "component", "type", "item_type", "category"],
+        "description": ["description", "desc", "item_description"],
+        "pipe_size": ["pipe_size", "size", "nominal_size", "nps"],
+        "spec": ["spec", "spec_code", "piping_class", "class"],
+        "material": ["material", "mat", "material_desc"],
+        "rating": ["rating", "pressure_rating", "class_rating"],
+        "quantity": ["quantity", "qty", "count"],
+    }
+    cols = list(df.columns)
+
+    def resolve(key: str) -> str | None:
+        for candidate in col_map[key]:
+            if candidate in cols:
+                return candidate
+        return None
+
+    mapping = {key: resolve(key) for key in col_map}
+    if mapping["component_type"] is None:
+        raise ValueError(
+            "Required column 'component_type' not found in BOM file. "
+            f"Expected headers: component_type/component/type. Found: {', '.join(cols)}"
+        )
+
+    def clean(row, key: str) -> str | None:
+        col = mapping[key]
+        if not col:
+            return None
+        val = str(row[col]).strip()
+        return None if not val or val.lower() == "nan" else val
+
+    entries: list[dict] = []
+    for _, row in df.iterrows():
+        comp = clean(row, "component_type")
+        if not comp:
+            continue
+        raw_qty = clean(row, "quantity")
+        try:
+            qty = max(1, int(float(raw_qty))) if raw_qty else 1
+        except ValueError:
+            qty = 1
+        spec_val = clean(row, "spec")
+        entries.append(
+            {
+                "item_no": clean(row, "item_no"),
+                "component_type": comp,
+                "description": clean(row, "description"),
+                "pipe_size": clean(row, "pipe_size"),
+                "spec": spec_val.upper() if spec_val else None,
+                "material": clean(row, "material"),
+                "rating": clean(row, "rating"),
+                "quantity": qty,
+            }
+        )
+    return entries
