@@ -8,6 +8,10 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
+    ignore:
+      # @vitejs/plugin-react >=5 requires Vite >=6 (6.x requires Vite 8); keep on 4.x with Vite 5.
+      - dependency-name: "@vitejs/plugin-react"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
