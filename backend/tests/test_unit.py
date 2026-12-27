@@ -401,3 +401,73 @@ class TestBatchBServices:
 
         limiter = create_rate_limiter(max_attempts=2, window_seconds=30, redis_url="")
         assert isinstance(limiter, SlidingWindowRateLimiter)
+
+
+class TestVisionLLMOCRParser:
+    def test_extract_parses_fenced_json_and_backfills_from_raw_text(self):
+        import json
+        from unittest.mock import MagicMock, patch
+        from PIL import Image
+        from app.services.ocr_parsers import VisionLLMOCRParser
+
+        img = Image.new("RGB", (3000, 1000), color="white")
+        with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
+            img.save(tmp.name)
+            model_json = {
+                "raw_text": 'LINE NO: 4"-PW-300-A1A\nSPEC: A1A\nSIZE: 4"',
+                "fields": {
+                    "line_number": '4"-PW-300-A1A',
+                    "pipe_size": None,
+                    "spec": "A1A",
+                    "weld_count": "6",
+                    "revision": "1",
+                },
+                "confidence": {"line_number": 96.5, "spec": 115, "overall": -5},
+            }
+            api_resp = {
+                "choices": [
+                    {"message": {"content": f"```json\n{json.dumps(model_json)}\n```"}}
+                ]
+            }
+            mock_http_resp = MagicMock()
+            mock_http_resp.read.return_value = json.dumps(api_resp).encode("utf-8")
+            mock_http_resp.__enter__.return_value = mock_http_resp
+
+            parser = VisionLLMOCRParser(
+                api_key="test-key-secret",
+                model="gpt-4o-mini",
+                base_url="https://example.com/v1/",
+            )
+            with patch("urllib.request.urlopen", return_value=mock_http_resp) as mock_open:
+                res = parser.extract(tmp.name)
+
+            req = mock_open.call_args[0][0]
+            assert req.full_url == "https://example.com/v1/chat/completions"
+            assert req.headers["Authorization"] == "Bearer test-key-secret"
+            assert res.provider == "vision"
+            assert res.fields["line_number"] == '4"-PW-300-A1A'
+            assert res.fields["pipe_size"] == '4"'  # backfilled via regex
+            assert res.fields["weld_count"] == 6
+            assert res.confidence["spec"] == 100.0
+            assert res.confidence["overall"] == 0.0
+
+    def test_extract_rejects_bad_scheme_and_hides_secret_on_http_error(self):
+        import urllib.error
+        from unittest.mock import patch
+        from PIL import Image
+        from app.services.ocr_parsers import VisionLLMOCRParser
+
+        bad = VisionLLMOCRParser(api_key="k", base_url="file:///etc/passwd")
+        with pytest.raises(ValueError, match="http:// or https://"):
+            bad.extract("/tmp/none.png")
+
+        img = Image.new("RGB", (64, 64), color="white")
+        with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
+            img.save(tmp.name)
+            parser = VisionLLMOCRParser(api_key="super-secret-xyz", base_url="https://api.openai.com/v1")
+            http_err = urllib.error.HTTPError("https://api.openai.com/v1/chat/completions", 401, "Unauthorized", {}, None)
+            with patch("urllib.request.urlopen", side_effect=http_err):
+                with pytest.raises(RuntimeError, match="HTTP 401") as exc_info:
+                    parser.extract(tmp.name)
+                assert "super-secret-xyz" not in str(exc_info.value)
+
