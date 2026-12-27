@@ -28,9 +28,14 @@ export default function Navbar() {
               PMS
             </NavLink>
             {user?.role === "admin" && (
-              <NavLink to="/users" className={linkClass}>
-                Users
-              </NavLink>
+              <>
+                <NavLink to="/users" className={linkClass}>
+                  Users
+                </NavLink>
+                <NavLink to="/audit-logs" className={linkClass}>
+                  Audit Logs
+                </NavLink>
+              </>
             )}
           </div>
         </div>
