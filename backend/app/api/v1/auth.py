@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.deps import get_current_user, require_admin
-from app.core.rate_limit import SlidingWindowRateLimiter
+from app.core.rate_limit import create_rate_limiter
 from app.core.security import (
     create_access_token,
     generate_refresh_token,
@@ -29,9 +29,10 @@ from app.services.audit_service import log_action
 
 router = APIRouter()
 
-login_limiter = SlidingWindowRateLimiter(
+login_limiter = create_rate_limiter(
     max_attempts=settings.LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
     window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    redis_url=settings.REDIS_URL,
 )
 
 

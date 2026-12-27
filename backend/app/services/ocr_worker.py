@@ -76,6 +76,8 @@ def process_iso_ocr_job(iso_id: UUID, user_id: UUID | None = None, db=None) -> b
                 iso.processed_at = utcnow_naive()
                 session.add(iso)
                 session.commit()
+                from app.core.metrics import metrics_registry
+                metrics_registry.record_ocr_job("processed")
 
                 if user_id:
                     log_action(
@@ -105,6 +107,8 @@ def process_iso_ocr_job(iso_id: UUID, user_id: UUID | None = None, db=None) -> b
         iso.error_message = _sanitize_error(last_error) if last_error else "OCR processing failed."
         session.add(iso)
         session.commit()
+        from app.core.metrics import metrics_registry
+        metrics_registry.record_ocr_job("error")
         if user_id:
             log_action(
                 session,

@@ -131,12 +131,13 @@ def validation_summary_export(
 
 
 @router.get("/qc-report")
-def qc_report_xlsx(
+def qc_report_export(
     project_name: Optional[str] = None,
+    format: str = "xlsx",
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    """Export a multi-sheet Excel QA/QC dossier (Summary, ISO Drawings, Validation Results)."""
+    """Export a QA/QC dossier as multi-sheet Excel (.xlsx, default) or printable PDF (format=pdf)."""
     iso_query = db.query(ISODrawing)
     if project_name:
         iso_query = iso_query.filter(ISODrawing.project_name.ilike(f"%{project_name}%"))
@@ -159,6 +160,52 @@ def qc_report_xlsx(
     fail_count = counts.get(RuleResult.fail, 0)
     total_val = pass_count + warn_count + fail_count
     pass_rate = round((pass_count / total_val * 100), 1) if total_val > 0 else 0.0
+
+    fmt = format.lower().strip()
+    if fmt == "pdf":
+        from fastapi.responses import Response
+        from app.services.pdf_service import generate_qc_report_pdf
+
+        pdf_bytes = generate_qc_report_pdf(
+            summary={
+                "total_isos": len(isos),
+                "total_validations": total_val,
+                "pass_count": pass_count,
+                "warning_count": warn_count,
+                "total_errors": fail_count,
+                "pass_rate": pass_rate,
+            },
+            isos=[
+                {
+                    "file_name": iso.file_name,
+                    "project_name": iso.project_name or "",
+                    "line_number": iso.line_number,
+                    "pipe_size": iso.pipe_size,
+                    "spec": iso.spec,
+                    "revision": iso.revision,
+                    "status": iso.status.value if hasattr(iso.status, "value") else str(iso.status),
+                }
+                for iso in isos
+            ],
+            validations=[
+                {
+                    "line_number": iso.line_number,
+                    "spec": iso.spec,
+                    "rule_name": r.rule_name,
+                    "result": r.result.value if hasattr(r.result, "value") else str(r.result),
+                    "message": r.message,
+                }
+                for r, iso in val_rows
+            ],
+            project_name=project_name,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": "attachment; filename=piping_qc_dossier.pdf"},
+        )
+    if fmt != "xlsx":
+        raise HTTPException(status_code=400, detail="Unsupported format. Use 'xlsx' or 'pdf'.")
 
     wb = openpyxl.Workbook()
     ws_sum = wb.active

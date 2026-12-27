@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     VISION_OCR_API_KEY: str = ""
     VISION_OCR_MODEL: str = "gpt-4o-mini"
     REDIS_URL: str = ""
+    # Observability & Storage (Batch B)
+    METRICS_TOKEN: str = ""
+    SENTRY_DSN: str = ""
+    STORAGE_BACKEND: str = "local"  # "local" or "s3"
+    S3_BUCKET: str = ""
+    S3_REGION: str = "us-east-1"
     # Set ENVIRONMENT=production to enforce stricter security checks at startup.
     ENVIRONMENT: str = "development"
 

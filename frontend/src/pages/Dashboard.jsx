@@ -63,6 +63,7 @@ export default function Dashboard() {
 
   const [anomalyReport, setAnomalyReport] = useState(null);
   const [anomalyLoading, setAnomalyLoading] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -102,11 +103,42 @@ export default function Dashboard() {
       ]
     : [];
 
+  const handleExportPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const res = await api.get("/reports/qc-report?format=pdf", {
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "piping_qc_dossier.pdf");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      showToast("PDF QA/QC dossier downloaded", "success");
+    } catch (err) {
+      showToast(err.response?.data?.detail || "PDF export failed", "error");
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Navbar />
       <main className="max-w-7xl mx-auto px-4 py-8">
-        <h1 className="text-2xl font-bold text-gray-800 mb-6">Dashboard</h1>
+        <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
+          <h1 className="text-2xl font-bold text-gray-800">Dashboard</h1>
+          <button
+            onClick={handleExportPdf}
+            disabled={exportingPdf}
+            className="text-sm bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg font-medium"
+          >
+            {exportingPdf ? "Generating PDF…" : "Export PDF Dossier"}
+          </button>
+        </div>
 
         {loading ? (
           <LoadingSpinner message="Loading dashboard…" />

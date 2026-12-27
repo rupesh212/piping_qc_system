@@ -253,6 +253,23 @@ export default function ISODetail() {
     }
   };
 
+  const handleImportBom = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const res = await api.post(`/iso/${id}/bom/import`, fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setBomItems((prev) => [...prev, ...(res.data.items || [])]);
+      showToast(`Imported ${res.data.imported} BOM item(s)`, "success");
+    } catch (err) {
+      showToast(err.response?.data?.detail || "BOM import failed", "error");
+    }
+  };
+
   const handleDeleteBom = async (entryId) => {
     try {
       await api.delete(`/iso/${id}/bom/${entryId}`);
@@ -544,13 +561,26 @@ export default function ISODetail() {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center flex-wrap gap-2">
                     <h3 className="text-sm font-semibold text-gray-700">Bill of Materials</h3>
-                    {canEdit && bomItems.length > 0 && (
-                      <button
-                        onClick={handleValidateBom}
-                        className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded"
-                      >
-                        Validate BOM vs PMS
-                      </button>
+                    {canEdit && (
+                      <div className="flex items-center gap-2">
+                        <label className="cursor-pointer text-xs bg-gray-700 hover:bg-gray-800 text-white px-3 py-1.5 rounded">
+                          Import CSV/XLSX
+                          <input
+                            type="file"
+                            accept=".csv,.xlsx,.xls"
+                            onChange={handleImportBom}
+                            className="hidden"
+                          />
+                        </label>
+                        {bomItems.length > 0 && (
+                          <button
+                            onClick={handleValidateBom}
+                            className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded"
+                          >
+                            Validate BOM vs PMS
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   {canEdit && (

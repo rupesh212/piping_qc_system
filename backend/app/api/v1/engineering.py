@@ -2,7 +2,7 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -174,6 +174,70 @@ def validate_iso_bom(
         details={"total": summary["total"], "valid": summary["valid"], "mismatch": summary["mismatch"]},
     )
     return summary
+
+
+@router.post("/{iso_id}/bom/import")
+def import_bom_entries(
+    iso_id: UUID,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_qa_or_admin),
+):
+    """Bulk-import BOM entries for an ISO drawing from CSV, XLSX, or XLS."""
+    from pathlib import Path
+    from app.services.excel_service import parse_bom_entries
+    from app.utils.file_utils import remove_file_safe, sanitize_filename, save_upload_file
+
+    iso = _get_iso_or_404(iso_id, db)
+    safe_name = sanitize_filename(file.filename)
+    ext = Path(safe_name).suffix.lower()
+    if ext not in {".csv", ".xlsx", ".xls"}:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported BOM file type. Upload a .csv, .xlsx, or .xls file.",
+        )
+
+    file_path = save_upload_file(file, "bom")
+    try:
+        rows = parse_bom_entries(file_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not parse BOM file.")
+    finally:
+        remove_file_safe(file_path)
+
+    created: list[BOMEntry] = []
+    for row in rows:
+        entry = BOMEntry(
+            iso_id=iso.id,
+            item_no=row.get("item_no"),
+            component_type=row["component_type"],
+            description=row.get("description"),
+            pipe_size=row.get("pipe_size"),
+            spec=row.get("spec") or (iso.spec.upper() if iso.spec else None),
+            material=row.get("material"),
+            rating=row.get("rating"),
+            quantity=row.get("quantity", 1),
+        )
+        db.add(entry)
+        created.append(entry)
+    db.commit()
+    for entry in created:
+        db.refresh(entry)
+
+    log_action(
+        db,
+        action="BOM_IMPORTED",
+        entity_type="iso",
+        user_id=current_user.id,
+        entity_id=str(iso.id),
+        details={"file_name": safe_name, "imported": len(created)},
+    )
+    return {
+        "imported": len(created),
+        "items": [BOMEntryOut.model_validate(e).model_dump(mode="json") for e in created],
+    }
 
 
 # ---------------------------------------------------------------------------
