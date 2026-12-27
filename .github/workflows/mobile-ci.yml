@@ -47,7 +47,7 @@ jobs:
       - name: Run unit tests
         working-directory: mobile
         run: flutter test --no-pub
-        continue-on-error: true
+        continue-on-error: false
 
       - name: Build APK (debug)
         working-directory: mobile

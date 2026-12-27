@@ -45,10 +45,12 @@ class AuthProvider extends ChangeNotifier {
           _user = jsonDecode(storedUserJson) as Map<String, dynamic>;
         }
 
-        // Validate the token is still accepted by calling the health check.
+        // Validate the token against the protected /auth/me endpoint.
         // If the server is unreachable we keep the session alive optimistically.
         try {
-          await _apiService!.checkHealth();
+          final profile = await _apiService!.getMe();
+          _user = profile;
+          await _storage.write(key: _userKey, value: jsonEncode(_user));
           _isAuthenticated = true;
         } on ApiException catch (e) {
           if (e.statusCode == 401) {
@@ -67,6 +69,18 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Persist and immediately apply a new backend base URL without restarting.
+  Future<void> updateBaseUrl(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('api_url', url);
+    final updated = ApiService(baseUrl: url);
+    if (_token != null) {
+      updated.setToken(_token!);
+    }
+    _apiService = updated;
+    notifyListeners();
+  }
+
   /// Authenticate with username / password.
   ///
   /// Throws [ApiException] on network/server errors.
@@ -82,7 +96,11 @@ class AuthProvider extends ChangeNotifier {
     final success = await _apiService!.login(username, password);
     if (success) {
       _token = _apiService!.token;
-      _user = {'username': username, 'role': 'user'};
+      try {
+        _user = await _apiService!.getMe();
+      } catch (_) {
+        _user = {'username': username, 'role': 'user'};
+      }
       _isAuthenticated = true;
 
       if (_token != null) {
