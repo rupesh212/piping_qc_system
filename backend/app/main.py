@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.api.v1 import auth, iso, line_list, pms, dashboard, users, reports
+from app.api.v1 import auth, audit_logs, iso, line_list, pms, dashboard, users, reports
 
 app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0")
 
@@ -30,6 +30,7 @@ app.include_router(pms.router, prefix="/api/v1/pms", tags=["pms"])
 app.include_router(dashboard.router, prefix="/api/v1/dashboard", tags=["dashboard"])
 app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 app.include_router(reports.router, prefix="/api/v1/reports", tags=["reports"])
+app.include_router(audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"])
 
 
 @app.get("/health")

@@ -180,3 +180,34 @@ class TestAnomalyDetector:
         assert "missing_critical_fields" in types
         assert "pms_coverage_gap" in types
         assert res["risk_score"] == 45.0
+
+
+class TestPhase2Helpers:
+    def test_parse_pipe_size_inches(self):
+        from app.services.rule_engine import parse_pipe_size_inches
+
+        assert parse_pipe_size_inches('4"') == 4.0
+        assert parse_pipe_size_inches("DN100") == 4.0
+        assert parse_pipe_size_inches('1/2"') == 0.5
+        assert parse_pipe_size_inches('1-1/2"') == 1.5
+        assert parse_pipe_size_inches("invalid") is None
+
+    def test_is_size_in_range(self):
+        from app.services.rule_engine import is_size_in_range
+
+        assert is_size_in_range('4"', '1"-12"') is True
+        assert is_size_in_range('16"', '1"-12"') is False
+        assert is_size_in_range("DN50", '1"-6"') is True
+        assert is_size_in_range('1-1/2"', '1"-4"') is True
+        assert is_size_in_range('6"', '2", 4", 6"') is True
+        assert is_size_in_range('8"', '2", 4", 6"') is False
+        assert is_size_in_range('4"', ">=2\"") is True
+        assert is_size_in_range('1"', ">=2\"") is False
+        assert is_size_in_range('4"', "") is None
+
+    def test_sanitize_filename(self):
+        from app.utils.file_utils import sanitize_filename
+
+        assert sanitize_filename("../../etc/passwd.pdf") == "passwd.pdf"
+        assert ".." not in sanitize_filename("bad/path/my:file.xlsx")
+        assert len(sanitize_filename("a" * 300 + ".pdf")) <= 200
