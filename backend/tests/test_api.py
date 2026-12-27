@@ -194,3 +194,106 @@ def test_linelist_upload_accepts_octet_stream(client, admin_headers):
         db.commit()
     finally:
         db.close()
+
+
+def test_phase2_iso_crud_batch_validate_rule6_and_reports(client, admin_headers):
+    headers, admin_id, _ = admin_headers
+    suffix = uuid.uuid4().hex[:6].upper()
+    line_no = f"L-P2-{suffix}"
+    spec_code = f"P{suffix[:4]}"
+
+    # Upload Line List + PMS with size_range via API (creates UploadBatch metadata)
+    ll_xlsx = _make_xlsx_bytes(["Line Number", "Pipe Size", "Spec"], [[line_no, '14"', spec_code]])
+    ll_res = client.post(
+        "/api/v1/linelist/upload",
+        headers=headers,
+        files={"file": (f"ll_{suffix}.xlsx", ll_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert ll_res.status_code == 200, ll_res.text
+    ll_batch = ll_res.json()["batch_id"]
+
+    pms_xlsx = _make_xlsx_bytes(
+        ["Spec Code", "Material", "Rating", "Size Range"],
+        [[spec_code, "Carbon Steel", "150#", '1"-12"']],
+    )
+    pms_res = client.post(
+        "/api/v1/pms/upload",
+        headers=headers,
+        files={"file": (f"pms_{suffix}.xlsx", pms_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert pms_res.status_code == 200, pms_res.text
+    pms_batch = pms_res.json()["batch_id"]
+
+    # Rich batch listing includes file_name and row_count
+    ll_batches = client.get("/api/v1/linelist/", headers=headers).json()
+    assert any(b["batch_id"] == ll_batch and b["file_name"] == f"ll_{suffix}.xlsx" and b["row_count"] == 1 for b in ll_batches)
+
+    # Create ISO initially in error state, then PATCH to fix fields (becomes processed)
+    db = SessionLocal()
+    try:
+        iso = ISODrawing(
+            file_name=f"iso_{suffix}.pdf",
+            file_path="/tmp/nonexistent_p2.pdf",
+            uploaded_by=admin_id,
+            project_name="Proj-P2",
+            status=ISOStatus.error,
+        )
+        db.add(iso)
+        db.commit()
+        db.refresh(iso)
+        iso_id = str(iso.id)
+    finally:
+        db.close()
+
+    patched = client.patch(
+        f"/api/v1/iso/{iso_id}",
+        headers=headers,
+        json={"line_number": line_no, "pipe_size": '14"', "spec": spec_code.lower(), "weld_count": 8},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["spec"] == spec_code
+    assert patched.json()["status"] == "processed"
+
+    # Batch validate triggers Rule 6 failure (14" outside 1"-12")
+    bv = client.post("/api/v1/iso/validate-batch", headers=headers, json={"iso_ids": [iso_id]})
+    assert bv.status_code == 200, bv.text
+    assert bv.json()["validated_count"] == 1
+    assert bv.json()["total_failed"] == 1
+
+    # Persisted results include pms_size_range_check failure
+    res_get = client.get(f"/api/v1/iso/{iso_id}/results", headers=headers)
+    assert res_get.status_code == 200
+    assert any(r["rule_name"] == "pms_size_range_check" and r["result"] == "fail" for r in res_get.json()["results"])
+
+    # LineListEntry.iso_id populated & PMSEntry.validation_status updated
+    db = SessionLocal()
+    try:
+        ll_row = db.query(LineListEntry).filter(LineListEntry.batch_id == ll_batch).first()
+        pms_row = db.query(PMSEntry).filter(PMSEntry.batch_id == pms_batch).first()
+        assert str(ll_row.iso_id) == iso_id
+        assert pms_row.validation_status.value == "mismatch"
+    finally:
+        db.close()
+
+    # Audit log API returns ISO_UPDATED and ISO_VALIDATE entries
+    logs = client.get("/api/v1/audit-logs/?entity_type=iso&action=ISO_UPDATED", headers=headers)
+    assert logs.status_code == 200
+    assert any(item["entity_id"] == iso_id for item in logs.json()["items"])
+
+    # Enhanced reports: XLSX validation-summary, multi-sheet qc-report, PMS CSV export
+    xlsx_sum = client.get("/api/v1/reports/validation-summary?format=xlsx&project_name=Proj-P2", headers=headers)
+    assert xlsx_sum.status_code == 200
+    assert "spreadsheetml" in xlsx_sum.headers["content-type"]
+
+    qc_rep = client.get("/api/v1/reports/qc-report?project_name=Proj-P2", headers=headers)
+    assert qc_rep.status_code == 200
+    assert "spreadsheetml" in qc_rep.headers["content-type"]
+
+    pms_csv = client.get(f"/api/v1/reports/pms-export/{pms_batch}", headers=headers)
+    assert pms_csv.status_code == 200
+    assert spec_code in pms_csv.text
+
+    # Delete ISO and batches via API
+    assert client.delete(f"/api/v1/iso/{iso_id}", headers=headers).status_code == 200
+    assert client.delete(f"/api/v1/linelist/{ll_batch}", headers=headers).status_code == 200
+    assert client.delete(f"/api/v1/pms/{pms_batch}", headers=headers).status_code == 200

@@ -1,7 +1,9 @@
 import { Navigate, Route, BrowserRouter as Router, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ToastProvider } from "./contexts/ToastContext";
+import AuditLogs from "./pages/AuditLogs";
 import Dashboard from "./pages/Dashboard";
+import ISODetail from "./pages/ISODetail";
 import ISOUpload from "./pages/ISOUpload";
 import LineList from "./pages/LineList";
 import Login from "./pages/Login";
@@ -42,6 +44,14 @@ export default function App() {
               }
             />
             <Route
+              path="/iso/:id"
+              element={
+                <PrivateRoute>
+                  <ISODetail />
+                </PrivateRoute>
+              }
+            />
+            <Route
               path="/linelist"
               element={
                 <PrivateRoute>
@@ -62,6 +72,14 @@ export default function App() {
               element={
                 <PrivateRoute adminOnly>
                   <UserManagement />
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/audit-logs"
+              element={
+                <PrivateRoute adminOnly>
+                  <AuditLogs />
                 </PrivateRoute>
               }
             />
