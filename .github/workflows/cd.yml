@@ -17,6 +17,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 env:
   REGISTRY: ghcr.io
@@ -61,16 +62,134 @@ jobs:
           build-args: |
             VITE_API_URL=${{ vars.VITE_API_URL }}
 
-  deploy:
-    name: Deploy (${{ github.event.inputs.environment || 'staging' }})
+  deploy-aws-ecs:
+    name: Deploy to AWS ECS (${{ github.event.inputs.environment || 'staging' }})
     needs: build-and-push
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.environment || 'staging' }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      IMAGE_TAG: sha-${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Deployment placeholder & migration checklist
+      - name: Check AWS ECS configuration
+        id: check
         run: |
-          echo "Images pushed to ${{ env.REGISTRY }}/${{ github.repository }}-{backend,frontend}"
-          echo "Target environment: ${{ github.event.inputs.environment || 'staging' }}"
-          echo "Configure your cloud provider deploy step (ECS/Cloud Run/AKS/SSH) and run 'alembic upgrade head' before traffic cutover."
+          if [ -z "${{ secrets.AWS_DEPLOY_ROLE_ARN }}" ] || [ -z "${{ vars.ECS_CLUSTER }}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping AWS ECS deploy — set AWS_DEPLOY_ROLE_ARN secret and ECS_* variables in the GitHub environment to enable automated rollout."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure AWS credentials (OIDC)
+        if: steps.check.outputs.configured == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR (optional mirror)
+        id: ecr
+        if: steps.check.outputs.configured == 'true' && vars.ECR_BACKEND_REPO != '' && vars.ECR_FRONTEND_REPO != ''
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Log in to GHCR for image pull
+        if: steps.check.outputs.configured == 'true' && vars.ECR_BACKEND_REPO != '' && vars.ECR_FRONTEND_REPO != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mirror GHCR images into ECR
+        id: mirror
+        if: steps.check.outputs.configured == 'true' && vars.ECR_BACKEND_REPO != '' && vars.ECR_FRONTEND_REPO != ''
+        run: |
+          BACKEND_SRC="${{ env.REGISTRY }}/${{ github.repository }}-backend:${{ env.IMAGE_TAG }}"
+          FRONTEND_SRC="${{ env.REGISTRY }}/${{ github.repository }}-frontend:${{ env.IMAGE_TAG }}"
+          BACKEND_DST="${{ vars.ECR_BACKEND_REPO }}:${{ env.IMAGE_TAG }}"
+          FRONTEND_DST="${{ vars.ECR_FRONTEND_REPO }}:${{ env.IMAGE_TAG }}"
+          docker pull "$BACKEND_SRC" && docker tag "$BACKEND_SRC" "$BACKEND_DST" && docker push "$BACKEND_DST"
+          docker pull "$FRONTEND_SRC" && docker tag "$FRONTEND_SRC" "$FRONTEND_DST" && docker push "$FRONTEND_DST"
+          echo "backend_image=$BACKEND_DST" >> "$GITHUB_OUTPUT"
+          echo "frontend_image=$FRONTEND_DST" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve target images
+        id: images
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          if [ -n "${{ steps.mirror.outputs.backend_image }}" ]; then
+            echo "backend=${{ steps.mirror.outputs.backend_image }}" >> "$GITHUB_OUTPUT"
+            echo "frontend=${{ steps.mirror.outputs.frontend_image }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=${{ env.REGISTRY }}/${{ github.repository }}-backend:${{ env.IMAGE_TAG }}" >> "$GITHUB_OUTPUT"
+            echo "frontend=${{ env.REGISTRY }}/${{ github.repository }}-frontend:${{ env.IMAGE_TAG }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download current ECS task definitions
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          aws ecs describe-task-definition --task-definition "${{ vars.ECS_BACKEND_TASK_DEF }}" --query taskDefinition > backend-task-def.json
+          aws ecs describe-task-definition --task-definition "${{ vars.ECS_FRONTEND_TASK_DEF }}" --query taskDefinition > frontend-task-def.json
+
+      - name: Render updated backend task definition
+        id: backend_td
+        if: steps.check.outputs.configured == 'true'
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: backend-task-def.json
+          container-name: ${{ vars.ECS_BACKEND_CONTAINER || 'backend' }}
+          image: ${{ steps.images.outputs.backend }}
+
+      - name: Render updated frontend task definition
+        id: frontend_td
+        if: steps.check.outputs.configured == 'true'
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: frontend-task-def.json
+          container-name: ${{ vars.ECS_FRONTEND_CONTAINER || 'frontend' }}
+          image: ${{ steps.images.outputs.frontend }}
+
+      - name: Run Alembic database migration task (pre-cutover)
+        if: steps.check.outputs.configured == 'true' && vars.ECS_SUBNET_IDS != '' && vars.ECS_SECURITY_GROUP_ID != ''
+        run: |
+          TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json file://${{ steps.backend_td.outputs.task-definition }} --query 'taskDefinition.taskDefinitionArn' --output text)
+          NET_CFG="awsvpcConfiguration={subnets=[${{ vars.ECS_SUBNET_IDS }}],securityGroups=[${{ vars.ECS_SECURITY_GROUP_ID }}],assignPublicIp=DISABLED}"
+          OVERRIDES=$(jq -nc --arg name "${{ vars.ECS_BACKEND_CONTAINER || 'backend' }}" '{containerOverrides:[{name:$name,command:["alembic","upgrade","head"]}]}')
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "${{ vars.ECS_CLUSTER }}" \
+            --launch-type FARGATE \
+            --task-definition "$TASK_DEF_ARN" \
+            --network-configuration "$NET_CFG" \
+            --overrides "$OVERRIDES" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "${{ vars.ECS_CLUSTER }}" --tasks "$TASK_ARN"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "${{ vars.ECS_CLUSTER }}" --tasks "$TASK_ARN" --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "Migration task exit code: $EXIT_CODE"
+          test "$EXIT_CODE" = "0"
+
+      - name: Deploy backend service to ECS
+        if: steps.check.outputs.configured == 'true'
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.backend_td.outputs.task-definition }}
+          service: ${{ vars.ECS_BACKEND_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Deploy frontend service to ECS
+        if: steps.check.outputs.configured == 'true'
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.frontend_td.outputs.task-definition }}
+          service: ${{ vars.ECS_FRONTEND_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Verify live readiness probe
+        if: steps.check.outputs.configured == 'true' && vars.DEPLOY_HEALTHCHECK_URL != ''
+        run: |
+          curl -sf --retry 5 --retry-delay 5 "${{ vars.DEPLOY_HEALTHCHECK_URL }}"
+          echo "Deployment readiness check OK"

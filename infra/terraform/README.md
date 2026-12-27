@@ -1,11 +1,13 @@
-# Cloud Infrastructure & CD Guide (Phase 5)
+# Cloud Infrastructure & AWS ECS CD Guide
 
-Starter Terraform configuration for deploying **Piping QA/QC System** with:
-- Private, encrypted, versioned **S3 bucket** (`uploads_bucket_name`) for ISO PDFs/images and spreadsheets (replacing local `uploads_data`).
+Terraform starter configuration for deploying **Piping QA/QC System** on AWS with:
+- Private, encrypted, versioned **S3 bucket** (`uploads_bucket_name`) for ISO PDFs/images and spreadsheets (`STORAGE_BACKEND=s3`).
 - Managed **PostgreSQL 15** (`RDS`) with automated 7-day backups, encryption at rest, and private-only access.
 - **AWS Secrets Manager** entry for `SECRET_KEY` and optional `VISION_OCR_API_KEY`.
+- Private, scan-on-push **ECR repositories** (`backend_ecr_repository_url`, `frontend_ecr_repository_url`) keeping the last 10 images.
+- **ECS Fargate cluster** (`ecs_cluster_name`) with Container Insights and 30-day CloudWatch log groups.
 
-## Usage
+## Provisioning with Terraform
 ```bash
 cd infra/terraform
 terraform init
@@ -16,12 +18,28 @@ terraform plan \
 ```
 Supply `TF_VAR_db_password` via environment variable or CI secret store (never commit secrets).
 
-## Release & Migration Flow (`.github/workflows/cd.yml`)
-1. Push a release tag (`git tag v1.0.0 && git push --tags`) or dispatch `cd.yml` manually.
-2. Backend and frontend images are built and pushed to GHCR (`ghcr.io/<owner>/piping_qc_system-{backend,frontend}`).
-3. Before shifting container traffic in staging/production, run:
-   ```bash
-   alembic upgrade head
-   ```
-4. Verify `/live` and `/ready` probes return HTTP 200.
-5. Roll back by redeploying the previous `sha-*` or version tag image from GHCR.
+## Automated CD Configuration (`.github/workflows/cd.yml`)
+Configure the following in each GitHub Environment (`staging` / `production`). If `AWS_DEPLOY_ROLE_ARN` or `ECS_CLUSTER` is omitted, the deploy job safely skips after pushing images to GHCR.
+
+| Type | Name | Description |
+|---|---|---|
+| Secret | `AWS_DEPLOY_ROLE_ARN` | IAM Role ARN assumed via GitHub OIDC (`id-token: write`) |
+| Variable | `AWS_REGION` | AWS region (default `us-east-1`) |
+| Variable | `ECS_CLUSTER` | Target ECS cluster name (`ecs_cluster_name` output) |
+| Variable | `ECS_BACKEND_SERVICE` | ECS service name for FastAPI backend |
+| Variable | `ECS_FRONTEND_SERVICE` | ECS service name for Nginx/React frontend |
+| Variable | `ECS_BACKEND_TASK_DEF` | ECS task definition family/ARN for backend |
+| Variable | `ECS_FRONTEND_TASK_DEF` | ECS task definition family/ARN for frontend |
+| Variable | `ECS_BACKEND_CONTAINER` | Container name inside backend task def (default `backend`) |
+| Variable | `ECS_FRONTEND_CONTAINER` | Container name inside frontend task def (default `frontend`) |
+| Variable | `ECR_BACKEND_REPO` | *(Optional)* Mirror GHCR image to this ECR repo URI |
+| Variable | `ECR_FRONTEND_REPO` | *(Optional)* Mirror GHCR image to this ECR repo URI |
+| Variable | `ECS_SUBNET_IDS` | *(Optional)* Comma-separated private subnets for pre-cutover `alembic upgrade head` Fargate task |
+| Variable | `ECS_SECURITY_GROUP_ID` | *(Optional)* Security group ID for migration task |
+| Variable | `DEPLOY_HEALTHCHECK_URL` | *(Optional)* Public/internal `/ready` URL checked after rollout |
+
+## Release Flow
+1. Push a release tag (`git tag v1.0.0 && git push --tags`) or manually dispatch `cd.yml`.
+2. Backend and frontend images are built and pushed to GHCR (`sha-<commit>` and tag refs).
+3. When AWS OIDC secrets/vars are set, `deploy-aws-ecs` optionally mirrors images to ECR, runs `alembic upgrade head` as a one-off Fargate task, rolls out backend then frontend services with stability checks, and verifies `/ready`.
+4. Roll back by redeploying the previous `sha-*` or version tag image.
