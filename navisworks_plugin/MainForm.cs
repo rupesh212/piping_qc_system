@@ -8,6 +8,8 @@ namespace PipingQCPlugin
     public partial class MainForm : Form
     {
         private ApiClient _apiClient;
+        private PluginConfig _config;
+        private Button _btnSync3D;
         private int _currentPage = 0;
         private const int PageSize = 20;
         private int _totalIsos = 0;
@@ -15,6 +17,21 @@ namespace PipingQCPlugin
         public MainForm()
         {
             InitializeComponent();
+            _config = PluginConfig.Load();
+            if (!string.IsNullOrWhiteSpace(_config.ApiUrl))
+                txtApiUrl.Text = _config.ApiUrl;
+            if (!string.IsNullOrWhiteSpace(_config.LastUsername))
+                txtUsername.Text = _config.LastUsername;
+
+            _btnSync3D = new Button
+            {
+                Text = "Sync 3D Model",
+                Location = new Point(170, 20),
+                Size = new Size(130, 30),
+            };
+            _btnSync3D.Click += btnSync3D_Click;
+            tabDashboard.Controls.Add(_btnSync3D);
+
             UpdateConnectionStatus("Not connected");
             UpdatePaginationLabel();
         }
@@ -48,6 +65,9 @@ namespace PipingQCPlugin
 
                 if (ok)
                 {
+                    _config.ApiUrl = baseUrl;
+                    _config.LastUsername = username;
+                    _config.Save();
                     UpdateConnectionStatus($"Connected as {username}");
                     tabControl.Enabled = true;
                 }
@@ -92,6 +112,40 @@ namespace PipingQCPlugin
             finally
             {
                 btnRefreshDashboard.Enabled = true;
+            }
+        }
+
+        private async void btnSync3D_Click(object sender, EventArgs e)
+        {
+            if (!EnsureConnected()) return;
+
+            _btnSync3D.Enabled = false;
+            UpdateConnectionStatus("Syncing 3D model…");
+            try
+            {
+                NavisworksSyncResponse sync = await _apiClient.GetNavisworksSyncAsync();
+                ModelSyncReport report = ModelSyncService.ApplyQcStatusColors(sync.Isos ?? Array.Empty<NavisworksIsoItem>(), saveViewpoint: true);
+                UpdateConnectionStatus($"3D sync complete ({report.MatchedElements} matched)");
+                MessageBox.Show(
+                    $"Synced {report.TotalIsos} ISO record(s) from server.\n" +
+                    $"Matched 3D elements: {report.MatchedElements}\n" +
+                    $"  • Pass (Green): {report.PassedCount}\n" +
+                    $"  • Warning (Amber): {report.WarningCount}\n" +
+                    $"  • Fail (Red): {report.FailedCount}\n" +
+                    $"  • Unchecked (Gray): {report.UncheckedCount}",
+                    "Navisworks 3D Sync",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                UpdateConnectionStatus("3D sync failed");
+                MessageBox.Show($"3D model sync failed:\n{ex.Message}", "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _btnSync3D.Enabled = true;
             }
         }
 

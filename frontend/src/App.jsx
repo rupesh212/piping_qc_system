@@ -1,20 +1,31 @@
+import { Suspense, lazy } from "react";
 import { Navigate, Route, BrowserRouter as Router, Routes } from "react-router-dom";
+import LoadingSpinner from "./components/LoadingSpinner";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ToastProvider } from "./contexts/ToastContext";
-import AuditLogs from "./pages/AuditLogs";
-import Dashboard from "./pages/Dashboard";
-import ISODetail from "./pages/ISODetail";
-import ISOUpload from "./pages/ISOUpload";
-import LineList from "./pages/LineList";
-import Login from "./pages/Login";
-import NotFound from "./pages/NotFound";
-import PMSValidation from "./pages/PMSValidation";
-import Settings from "./pages/Settings";
-import UserManagement from "./pages/UserManagement";
+
+const AuditLogs = lazy(() => import("./pages/AuditLogs"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const ISODetail = lazy(() => import("./pages/ISODetail"));
+const ISOUpload = lazy(() => import("./pages/ISOUpload"));
+const LineList = lazy(() => import("./pages/LineList"));
+const Login = lazy(() => import("./pages/Login"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+const PMSValidation = lazy(() => import("./pages/PMSValidation"));
+const Settings = lazy(() => import("./pages/Settings"));
+const UserManagement = lazy(() => import("./pages/UserManagement"));
+
+function PageFallback() {
+  return (
+    <div className="flex items-center justify-center min-h-screen bg-gray-50">
+      <LoadingSpinner message="Loading page…" />
+    </div>
+  );
+}
 
 function PrivateRoute({ children, adminOnly = false }) {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex items-center justify-center h-screen">Loading...</div>;
+  if (loading) return <PageFallback />;
   if (!user) return <Navigate to="/login" replace />;
   if (adminOnly && user.role !== "admin") return <Navigate to="/" replace />;
   return children;
@@ -25,74 +36,76 @@ export default function App() {
     <AuthProvider>
       <ToastProvider>
         <Router>
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route
-              path="/"
-              element={
-                <PrivateRoute>
-                  <Dashboard />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/iso"
-              element={
-                <PrivateRoute>
-                  <ISOUpload />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/iso/:id"
-              element={
-                <PrivateRoute>
-                  <ISODetail />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/linelist"
-              element={
-                <PrivateRoute>
-                  <LineList />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/pms"
-              element={
-                <PrivateRoute>
-                  <PMSValidation />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/users"
-              element={
-                <PrivateRoute adminOnly>
-                  <UserManagement />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/audit-logs"
-              element={
-                <PrivateRoute adminOnly>
-                  <AuditLogs />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/settings"
-              element={
-                <PrivateRoute>
-                  <Settings />
-                </PrivateRoute>
-              }
-            />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <Suspense fallback={<PageFallback />}>
+            <Routes>
+              <Route path="/login" element={<Login />} />
+              <Route
+                path="/"
+                element={
+                  <PrivateRoute>
+                    <Dashboard />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/iso"
+                element={
+                  <PrivateRoute>
+                    <ISOUpload />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/iso/:id"
+                element={
+                  <PrivateRoute>
+                    <ISODetail />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/linelist"
+                element={
+                  <PrivateRoute>
+                    <LineList />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/pms"
+                element={
+                  <PrivateRoute>
+                    <PMSValidation />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/users"
+                element={
+                  <PrivateRoute adminOnly>
+                    <UserManagement />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/audit-logs"
+                element={
+                  <PrivateRoute adminOnly>
+                    <AuditLogs />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <PrivateRoute>
+                    <Settings />
+                  </PrivateRoute>
+                }
+              />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
         </Router>
       </ToastProvider>
     </AuthProvider>

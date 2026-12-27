@@ -13,6 +13,7 @@ namespace PipingQCPlugin
         private readonly HttpClient _client;
         private readonly string _baseUrl;
         private string _token;
+        private string _refreshToken;
 
         public ApiClient(string baseUrl)
         {
@@ -58,8 +59,38 @@ namespace PipingQCPlugin
                 return false;
 
             _token = tokenResponse.AccessToken;
+            _refreshToken = tokenResponse.RefreshToken;
             SetAuthHeader();
             return true;
+        }
+
+        /// <summary>
+        /// Fetches full ISO validation pass rates for 3D model color-coding from GET /api/v1/iso/navisworks-sync.
+        /// </summary>
+        public async Task<NavisworksSyncResponse> GetNavisworksSyncAsync()
+        {
+            EnsureAuthenticated();
+            var url = $"{_baseUrl}/api/v1/iso/navisworks-sync";
+
+            HttpResponseMessage response;
+            try
+            {
+                response = await _client.GetAsync(url).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                throw new HttpRequestException($"Network error syncing with Navisworks endpoint: {ex.Message}", ex);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                throw new HttpRequestException($"Navisworks sync failed with status {(int)response.StatusCode}: {errorBody}");
+            }
+
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var result = JsonConvert.DeserializeObject<NavisworksSyncResponse>(body);
+            return result ?? new NavisworksSyncResponse { Isos = Array.Empty<NavisworksIsoItem>() };
         }
 
         /// <summary>
@@ -149,6 +180,32 @@ namespace PipingQCPlugin
             return result ?? new DashboardSummary();
         }
 
+        /// <summary>
+        /// Attempts to refresh the active JWT access token using the stored refresh token.
+        /// </summary>
+        public async Task<bool> RefreshAccessTokenAsync()
+        {
+            if (string.IsNullOrEmpty(_refreshToken))
+                return false;
+
+            var payload = new { refresh_token = _refreshToken };
+            var content = new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json");
+            var response = await _client.PostAsync($"{_baseUrl}/api/v1/auth/refresh", content).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return false;
+
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var tokenResponse = JsonConvert.DeserializeObject<TokenResponse>(body);
+            if (tokenResponse == null || string.IsNullOrEmpty(tokenResponse.AccessToken))
+                return false;
+
+            _token = tokenResponse.AccessToken;
+            if (!string.IsNullOrEmpty(tokenResponse.RefreshToken))
+                _refreshToken = tokenResponse.RefreshToken;
+            SetAuthHeader();
+            return true;
+        }
+
         private void SetAuthHeader()
         {
             if (!string.IsNullOrEmpty(_token))
@@ -167,10 +224,31 @@ namespace PipingQCPlugin
     internal class TokenResponse
     {
         [JsonProperty("access_token")] public string AccessToken { get; set; }
+        [JsonProperty("refresh_token")] public string RefreshToken { get; set; }
         [JsonProperty("token_type")] public string TokenType { get; set; }
     }
 
     // Response DTOs
+    public class NavisworksSyncResponse
+    {
+        [JsonProperty("sync_timestamp")] public string SyncTimestamp { get; set; }
+        [JsonProperty("isos")] public NavisworksIsoItem[] Isos { get; set; }
+    }
+
+    public class NavisworksIsoItem
+    {
+        [JsonProperty("id")] public string Id { get; set; }
+        [JsonProperty("file_name")] public string FileName { get; set; }
+        [JsonProperty("line_number")] public string LineNumber { get; set; }
+        [JsonProperty("pipe_size")] public string PipeSize { get; set; }
+        [JsonProperty("spec")] public string Spec { get; set; }
+        [JsonProperty("revision")] public string Revision { get; set; }
+        [JsonProperty("is_superseded")] public bool IsSuperseded { get; set; }
+        [JsonProperty("weld_count")] public int WeldCount { get; set; }
+        [JsonProperty("status")] public string Status { get; set; }
+        [JsonProperty("validation_pass_rate")] public double ValidationPassRate { get; set; }
+    }
+
     public class ISOListResponse
     {
         [JsonProperty("items")] public ISOItem[] Items { get; set; }

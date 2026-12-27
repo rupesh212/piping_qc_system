@@ -129,7 +129,15 @@ Triggers the rule-engine validation for a single ISO:
 ## Development Notes
 
 - **ApiClient.cs** — thin `HttpClient` wrapper; all methods are `async` and
-  throw `HttpRequestException` on non-success HTTP status codes.
+  throw `HttpRequestException` on non-success HTTP status codes. Includes
+  `GetNavisworksSyncAsync()` (`GET /api/v1/iso/navisworks-sync`) and
+  `RefreshAccessTokenAsync()` (`POST /api/v1/auth/refresh`).
+- **ModelSyncService.cs** — matches active 3D model elements by piping
+  `line_number`, applies permanent status color overrides (**Pass** ≥ 100% green,
+  **Warning** 50–99% amber, **Fail** < 50% red, **Unchecked** gray), highlights
+  matched elements, and saves a timestamped Saved Viewpoint.
+- **PluginConfig.cs** — persists non-sensitive API URL and last username in
+  `%APPDATA%\PipingQCPlugin\config.json` (never stores passwords/tokens).
 - **MainForm.cs / MainForm.Designer.cs** — standard WinForms; UI updates from
   background threads are marshalled via `Control.Invoke`.
 - The plugin targets `net48` to match the runtime embedded in Navisworks 2024.
