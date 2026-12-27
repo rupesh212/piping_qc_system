@@ -6,3 +6,5 @@ from app.models.validation import ValidationResult
 from app.models.audit_log import AuditLog
 from app.models.upload_batch import UploadBatch
 from app.models.refresh_token import RefreshToken
+from app.models.bom import BOMEntry
+from app.models.weld import Weld

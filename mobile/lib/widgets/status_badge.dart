@@ -75,6 +75,36 @@ class StatusBadge extends StatelessWidget {
           backgroundColor: Colors.amber.shade100,
           textColor: Colors.amber.shade900,
         );
+      case 'queued':
+        return _BadgeConfig(
+          label: 'Queued',
+          backgroundColor: Colors.blue.shade50,
+          textColor: Colors.blue.shade700,
+        );
+      case 'processing':
+        return _BadgeConfig(
+          label: 'Processing',
+          backgroundColor: Colors.indigo.shade100,
+          textColor: Colors.indigo.shade800,
+        );
+      case 'accepted':
+        return _BadgeConfig(
+          label: 'Accepted',
+          backgroundColor: Colors.green.shade100,
+          textColor: Colors.green.shade800,
+        );
+      case 'rejected':
+        return _BadgeConfig(
+          label: 'Rejected',
+          backgroundColor: Colors.red.shade100,
+          textColor: Colors.red.shade800,
+        );
+      case 'repair':
+        return _BadgeConfig(
+          label: 'Repair',
+          backgroundColor: Colors.amber.shade100,
+          textColor: Colors.amber.shade900,
+        );
       case 'pending':
         return _BadgeConfig(
           label: 'Pending',

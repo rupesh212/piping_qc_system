@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,13 +21,20 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
   final _sizeCtrl = TextEditingController();
   final _specCtrl = TextEditingController();
   final _weldCtrl = TextEditingController();
+  final _revCtrl = TextEditingController();
+  final _scheduleCtrl = TextEditingController();
+  final _fromCtrl = TextEditingController();
+  final _toCtrl = TextEditingController();
 
   Map<String, dynamic>? _iso;
   Map<String, dynamic>? _results;
+  Map<String, dynamic>? _welds;
+  int _bomCount = 0;
   bool _loading = true;
   bool _saving = false;
   bool _validating = false;
   String? _error;
+  Timer? _pollTimer;
 
   @override
   void initState() {
@@ -35,11 +44,36 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _lineCtrl.dispose();
     _sizeCtrl.dispose();
     _specCtrl.dispose();
     _weldCtrl.dispose();
+    _revCtrl.dispose();
+    _scheduleCtrl.dispose();
+    _fromCtrl.dispose();
+    _toCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncPolling(String status) {
+    _pollTimer?.cancel();
+    if (status == 'queued' || status == 'processing') {
+      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+        if (!mounted) return;
+        final api = context.read<AuthProvider>().apiService;
+        try {
+          final st = await api.getISOStatus(widget.isoId);
+          final nextStatus = st['status']?.toString() ?? status;
+          if (nextStatus != status) {
+            _pollTimer?.cancel();
+            _load();
+          }
+        } catch (_) {
+          // Ignore transient polling failures
+        }
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -51,15 +85,33 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
     try {
       final iso = await api.getISODetail(widget.isoId);
       final results = await api.getISOResults(widget.isoId);
+      Map<String, dynamic>? welds;
+      int bomCount = 0;
+      try {
+        welds = await api.getISOWelds(widget.isoId);
+      } catch (_) {}
+      try {
+        final bom = await api.getISOBom(widget.isoId);
+        bomCount = bom.length;
+      } catch (_) {}
+
       if (mounted) {
+        final status = iso['status']?.toString() ?? 'pending';
         setState(() {
           _iso = iso;
           _results = results;
+          _welds = welds;
+          _bomCount = bomCount;
           _lineCtrl.text = iso['line_number']?.toString() ?? '';
           _sizeCtrl.text = iso['pipe_size']?.toString() ?? '';
           _specCtrl.text = iso['spec']?.toString() ?? '';
           _weldCtrl.text = iso['weld_count']?.toString() ?? '';
+          _revCtrl.text = iso['revision']?.toString() ?? '';
+          _scheduleCtrl.text = iso['schedule']?.toString() ?? '';
+          _fromCtrl.text = iso['from_equipment']?.toString() ?? '';
+          _toCtrl.text = iso['to_equipment']?.toString() ?? '';
         });
+        _syncPolling(status);
       }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -77,6 +129,10 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
         'line_number': _lineCtrl.text.trim(),
         'pipe_size': _sizeCtrl.text.trim(),
         'spec': _specCtrl.text.trim(),
+        'revision': _revCtrl.text.trim(),
+        'schedule': _scheduleCtrl.text.trim(),
+        'from_equipment': _fromCtrl.text.trim(),
+        'to_equipment': _toCtrl.text.trim(),
         if (weldText.isNotEmpty) 'weld_count': int.tryParse(weldText),
       });
       if (mounted) {
@@ -121,6 +177,9 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final resultsList = (_results?['results'] as List<dynamic>?) ?? [];
+    final errorMsg = _iso?['error_message']?.toString();
+    final confMap = _iso?['ocr_confidence'] as Map<String, dynamic>?;
+    final overallConf = confMap?['overall'];
 
     return Scaffold(
       appBar: AppBar(
@@ -136,7 +195,19 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        StatusBadge(status: _iso?['status']?.toString() ?? 'pending'),
+                        Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            StatusBadge(status: _iso?['status']?.toString() ?? 'pending'),
+                            if (overallConf is num && overallConf > 0)
+                              Chip(
+                                label: Text('${overallConf.round()}% OCR conf',
+                                    style: const TextStyle(fontSize: 11)),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                          ],
+                        ),
                         ElevatedButton(
                           onPressed: _validating || _iso?['status'] != 'processed'
                               ? null
@@ -145,6 +216,17 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
                         ),
                       ],
                     ),
+                    if (errorMsg != null && errorMsg.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Card(
+                        color: Colors.red.shade50,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text('OCR Error: $errorMsg',
+                              style: TextStyle(color: Colors.red.shade900, fontSize: 13)),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     Card(
                       child: Padding(
@@ -175,11 +257,60 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(labelText: 'Weld Count'),
                             ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _revCtrl,
+                              decoration: const InputDecoration(labelText: 'Revision'),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _scheduleCtrl,
+                              decoration: const InputDecoration(labelText: 'Schedule'),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _fromCtrl,
+                              decoration: const InputDecoration(labelText: 'From Equipment'),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _toCtrl,
+                              decoration: const InputDecoration(labelText: 'To Equipment'),
+                            ),
                             const SizedBox(height: 14),
                             ElevatedButton(
                               onPressed: _saving ? null : _save,
                               child: Text(_saving ? 'Saving…' : 'Save Corrections'),
                             ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: [
+                            Column(children: [
+                              const Text('BOM Items', style: TextStyle(fontSize: 12)),
+                              Text('$_bomCount',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                            ]),
+                            Column(children: [
+                              const Text('Welds Logged', style: TextStyle(fontSize: 12)),
+                              Text('${_welds?['total'] ?? 0}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                            ]),
+                            Column(children: [
+                              const Text('NDT Accepted', style: TextStyle(fontSize: 12)),
+                              Text('${_welds?['accepted'] ?? 0}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18,
+                                      color: Colors.green)),
+                            ]),
                           ],
                         ),
                       ),

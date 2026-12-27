@@ -236,3 +236,71 @@ class TestPhase3Security:
         assert len(hash_token(t1)) == 64
         assert hash_token(t1) == hash_token(t1)
         assert hash_token(t1) != t1
+
+
+class TestPhase4OCRAndQR:
+    def test_parse_iso_data_extended_fields(self):
+        text = (
+            'LINE NO: 1-1/2"-PW-2001-A1B\n'
+            'SIZE: 1-1/2"\n'
+            'PIPING CLASS: a1b\n'
+            'REV: B\n'
+            'SCH 40\n'
+            'DESIGN PRESS: 150 PSIG\n'
+            'DESIGN TEMP: 120 C\n'
+            'FROM: Pump-101\n'
+            'TO: HX-202\n'
+            'TOTAL WELDS: 9\n'
+        )
+        parsed = parse_iso_data(text)
+        assert parsed["line_number"] == '1-1/2"-PW-2001-A1B'
+        assert parsed["pipe_size"] == '1-1/2"'
+        assert parsed["spec"] == "A1B"
+        assert parsed["revision"] == "B"
+        assert parsed["schedule"] == "SCH 40"
+        assert parsed["design_pressure"] == "150 PSIG"
+        assert parsed["design_temperature"] == "120 C"
+        assert parsed["from_equipment"] == "Pump-101"
+        assert parsed["to_equipment"] == "HX-202"
+        assert parsed["weld_count"] == 9
+
+    def test_compute_field_confidence(self):
+        from app.services.ocr_service import compute_field_confidence
+
+        fields = {"line_number": "L-100", "spec": "A1B", "revision": None}
+        confs = [("L-100", 92.0), ("A1B", 84.0)]
+        scores = compute_field_confidence(fields, confs)
+        assert scores["line_number"] == 92.0
+        assert scores["spec"] == 84.0
+        assert scores["revision"] == 0.0
+        assert scores["overall"] == 88.0
+
+    def test_preprocess_image_and_title_block_crop(self):
+        from PIL import Image
+        from app.services.ocr_service import preprocess_image
+
+        img = Image.new("RGB", (200, 100), color="white")
+        full = preprocess_image(img)
+        assert full.mode == "L"
+        assert full.size == (200, 100)
+        cropped = preprocess_image(img, crop_title_block=True)
+        assert cropped.mode == "L"
+        assert cropped.size == (100, 35)
+
+    def test_ocr_parser_factory(self):
+        from app.services.ocr_parsers import TesseractOCRParser, VisionLLMOCRParser, get_ocr_parser
+
+        assert isinstance(get_ocr_parser("tesseract"), TesseractOCRParser)
+        vision = get_ocr_parser("vision")
+        assert isinstance(vision, VisionLLMOCRParser)
+        with pytest.raises(RuntimeError, match="VISION_OCR_API_KEY"):
+            vision.extract("/tmp/dummy.png")
+        with pytest.raises(ValueError, match="Unsupported OCR provider"):
+            get_ocr_parser("unknown_engine")
+
+    def test_generate_qr_svg(self):
+        from app.services.qr_service import generate_qr_svg
+
+        svg = generate_qr_svg("piping-qc://iso/test-id")
+        assert b"<svg" in svg
+        assert b"</svg>" in svg
