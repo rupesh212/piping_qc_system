@@ -27,6 +27,7 @@ jobs:
           MAX_UPLOAD_SIZE_MB=50
           PGADMIN_DEFAULT_EMAIL=admin@test.com
           PGADMIN_DEFAULT_PASSWORD=admin
+          SEED_ADMIN_PASSWORD=admin123
           EOF
 
       - name: Build and start all services
@@ -78,6 +79,7 @@ jobs:
 
       - name: Integration — upload synthetic line list
         run: |
+          python3 -m pip install -q openpyxl
           python3 -c "
           import openpyxl
           wb = openpyxl.Workbook()
@@ -89,7 +91,7 @@ jobs:
           "
           RESPONSE=$(curl -sf -X POST http://localhost:3000/api/v1/linelist/upload \
             -H "Authorization: Bearer $TOKEN" \
-            -F "file=@/tmp/integration_linelist.xlsx")
+            -F "file=@/tmp/integration_linelist.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           echo $RESPONSE | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
@@ -110,7 +112,7 @@ jobs:
           "
           RESPONSE=$(curl -sf -X POST http://localhost:3000/api/v1/pms/upload \
             -H "Authorization: Bearer $TOKEN" \
-            -F "file=@/tmp/integration_pms.xlsx")
+            -F "file=@/tmp/integration_pms.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           echo $RESPONSE | python3 -c "
           import sys, json
           data = json.load(sys.stdin)

@@ -37,8 +37,9 @@ def validation_summary_csv(
     # Pre-fetch ISO data keyed by id to avoid N+1
     iso_ids = list({r.iso_id for r in results})
     isos_by_id: dict = {}
-    for iso in db.query(ISODrawing).filter(ISODrawing.id.in_(iso_ids)).all():
-        isos_by_id[iso.id] = iso
+    if iso_ids:
+        for iso in db.query(ISODrawing).filter(ISODrawing.id.in_(iso_ids)).all():
+            isos_by_id[iso.id] = iso
 
     output = io.StringIO()
     writer = csv.writer(output)
