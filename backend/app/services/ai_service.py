@@ -17,20 +17,46 @@ class AnomalyDetector:
     deterministic heuristic rules.
     """
 
+    _SEVERITY_WEIGHTS = {"high": 30, "medium": 15, "low": 5}
+    _HARD_WELD_CEILING = 100
+
+    @classmethod
+    def _score_and_recommend(cls, anomalies: list[dict[str, str]]) -> tuple[float, str]:
+        raw_score = sum(cls._SEVERITY_WEIGHTS.get(a["severity"], 5) for a in anomalies)
+        risk_score = min(100.0, float(raw_score))
+        if risk_score >= 60:
+            recommendation = (
+                "High risk detected. Immediately review all flagged anomalies before "
+                "proceeding with fabrication or installation."
+            )
+        elif risk_score >= 30:
+            recommendation = (
+                "Moderate risk detected. Investigate flagged items and resolve spec or "
+                "field discrepancies prior to sign-off."
+            )
+        elif risk_score > 0:
+            recommendation = (
+                "Low risk. Minor issues detected — verify and document resolutions."
+            )
+        else:
+            recommendation = "No anomalies detected. ISO data appears consistent."
+        return risk_score, recommendation
+
     def analyze_iso(
         self,
         iso_drawing: ISODrawing,
         line_list_entries: list,
         pms_entries: list,
+        peer_avg_weld: Optional[float] = None,
     ) -> dict:
         """
         Detect anomalies for a single ISO drawing.
 
         Heuristics applied:
-        1. Weld count anomaly   — weld_count > 2 * average weld_count for same spec
+        1. Weld count anomaly    — weld_count > 2x peer average (when provided) or hard ceiling
         2. Spec mismatch pattern — same line_number appears with different specs across line list entries
         3. Missing critical fields — spec or pipe_size is empty/None on the ISO
-        4. PMS coverage gap — spec from ISO not found in any provided PMS entry
+        4. PMS coverage gap      — spec from ISO not found in any provided PMS entry
 
         Returns:
             {
@@ -42,47 +68,34 @@ class AnomalyDetector:
         anomalies: list[dict[str, str]] = []
 
         # --- Heuristic 1: Weld count anomaly ---
-        if iso_drawing.weld_count is not None and iso_drawing.spec:
-            same_spec_isos = [
-                ll for ll in line_list_entries
-                if hasattr(ll, "spec") and ll.spec and ll.spec.strip().upper() == iso_drawing.spec.strip().upper()
-            ]
-            # Gather weld counts from the ISO drawing itself and any ISOs with same spec
-            # We only have the current iso here, so use pms_entries as a proxy for
-            # "known entries". For the weld count we use the iso's own value compared
-            # to a simple threshold derived from the line list count.
-            # A more realistic implementation would compare across all ISOs; the
-            # service is intentionally self-contained per-ISO call, so we use a
-            # configurable multiplier check instead.
-            spec_weld_counts = [
-                iso_drawing.weld_count
-            ]
-            # Also look for any numeric weld_count hints stored in pms size_range
-            # (not applicable here — just use the direct list)
-            if len(spec_weld_counts) > 0:
-                avg = sum(spec_weld_counts) / len(spec_weld_counts)
-                # Flag if this ISO's weld count is more than 2x the average of its peers.
-                # Since we only have one value, escalate if it exceeds a hard ceiling of 100
-                # welds (a common industry threshold for complex spools).
-                HARD_CEILING = 100
-                if iso_drawing.weld_count > HARD_CEILING:
-                    anomalies.append({
-                        "type": "weld_count_anomaly",
-                        "severity": "high",
-                        "message": (
-                            f"ISO '{iso_drawing.file_name}' has {iso_drawing.weld_count} welds, "
-                            f"which exceeds the high-complexity threshold of {HARD_CEILING}."
-                        ),
-                    })
-                elif iso_drawing.weld_count > HARD_CEILING * 0.5:
-                    anomalies.append({
-                        "type": "weld_count_anomaly",
-                        "severity": "medium",
-                        "message": (
-                            f"ISO '{iso_drawing.file_name}' has {iso_drawing.weld_count} welds, "
-                            f"which is elevated (>{HARD_CEILING * 0.5})."
-                        ),
-                    })
+        if iso_drawing.weld_count is not None:
+            if iso_drawing.weld_count > self._HARD_WELD_CEILING:
+                anomalies.append({
+                    "type": "weld_count_anomaly",
+                    "severity": "high",
+                    "message": (
+                        f"ISO '{iso_drawing.file_name}' has {iso_drawing.weld_count} welds, "
+                        f"which exceeds the high-complexity threshold of {self._HARD_WELD_CEILING}."
+                    ),
+                })
+            elif peer_avg_weld is not None and iso_drawing.weld_count > 2 * peer_avg_weld:
+                anomalies.append({
+                    "type": "weld_count_anomaly",
+                    "severity": "high",
+                    "message": (
+                        f"ISO '{iso_drawing.file_name}' weld count {iso_drawing.weld_count} is more than "
+                        f"2x the average ({peer_avg_weld:.1f}) for spec '{iso_drawing.spec}'."
+                    ),
+                })
+            elif iso_drawing.weld_count > self._HARD_WELD_CEILING * 0.5:
+                anomalies.append({
+                    "type": "weld_count_anomaly",
+                    "severity": "medium",
+                    "message": (
+                        f"ISO '{iso_drawing.file_name}' has {iso_drawing.weld_count} welds, "
+                        f"which is elevated (>{self._HARD_WELD_CEILING * 0.5})."
+                    ),
+                })
 
         # --- Heuristic 2: Spec mismatch pattern ---
         # Check whether the same line_number appears with different specs in line_list_entries
@@ -145,33 +158,8 @@ class AnomalyDetector:
                         f"is not covered by any PMS entry."
                     ),
                 })
-        else:
-            # No spec to look up — already flagged in heuristic 3 if missing
-            pass
 
-        # --- Compute risk score (0–100) ---
-        severity_weights = {"high": 30, "medium": 15, "low": 5}
-        raw_score = sum(severity_weights.get(a["severity"], 5) for a in anomalies)
-        risk_score = min(100.0, float(raw_score))
-
-        # --- Recommendation ---
-        if risk_score >= 60:
-            recommendation = (
-                "High risk detected. Immediately review all flagged anomalies before "
-                "proceeding with fabrication or installation."
-            )
-        elif risk_score >= 30:
-            recommendation = (
-                "Moderate risk detected. Investigate flagged items and resolve spec or "
-                "field discrepancies prior to sign-off."
-            )
-        elif risk_score > 0:
-            recommendation = (
-                "Low risk. Minor issues detected — verify and document resolutions."
-            )
-        else:
-            recommendation = "No anomalies detected. ISO data appears consistent."
-
+        risk_score, recommendation = self._score_and_recommend(anomalies)
         return {
             "anomalies": anomalies,
             "risk_score": risk_score,
@@ -185,11 +173,9 @@ class AnomalyDetector:
         pms_entries: list,
     ) -> dict:
         """
-        Run anomaly detection across a collection of ISO drawings.
-
-        Additionally checks for a cross-ISO weld count anomaly: flags any ISO
-        whose weld_count exceeds 2x the average weld_count of all ISOs that share
-        the same spec.
+        Run anomaly detection across a collection of ISO drawings, passing each
+        spec's peer average weld count into analyze_iso so weld outliers are
+        scored and recommended consistently.
 
         Returns:
             {
@@ -201,7 +187,6 @@ class AnomalyDetector:
                 "summary": str,
             }
         """
-        # Build spec -> list of weld counts map for cross-ISO heuristic 1
         spec_weld_map: dict[str, list[int]] = {}
         for iso in isos:
             if iso.spec and iso.weld_count is not None:
@@ -210,35 +195,15 @@ class AnomalyDetector:
 
         results = []
         for iso in isos:
-            per_iso = self.analyze_iso(iso, line_list_entries, pms_entries)
-
-            # Augment heuristic 1 with cross-ISO average if we have peers
+            peer_avg: Optional[float] = None
             if iso.spec and iso.weld_count is not None:
-                key = iso.spec.strip().upper()
-                peers = spec_weld_map.get(key, [])
+                peers = spec_weld_map.get(iso.spec.strip().upper(), [])
                 if len(peers) > 1:
-                    avg_weld = sum(peers) / len(peers)
-                    if iso.weld_count > 2 * avg_weld:
-                        cross_anomaly = {
-                            "type": "weld_count_anomaly",
-                            "severity": "high",
-                            "message": (
-                                f"ISO '{iso.file_name}' weld count {iso.weld_count} is more than "
-                                f"2x the average ({avg_weld:.1f}) for spec '{iso.spec}'."
-                            ),
-                        }
-                        # Only add if not already flagged by the same type
-                        existing_types = {a["type"] for a in per_iso["anomalies"]}
-                        if "weld_count_anomaly" not in existing_types:
-                            per_iso["anomalies"].append(cross_anomaly)
-                            # Recompute risk score
-                            severity_weights = {"high": 30, "medium": 15, "low": 5}
-                            raw = sum(
-                                severity_weights.get(a["severity"], 5)
-                                for a in per_iso["anomalies"]
-                            )
-                            per_iso["risk_score"] = min(100.0, float(raw))
+                    peer_avg = sum(peers) / len(peers)
 
+            per_iso = self.analyze_iso(
+                iso, line_list_entries, pms_entries, peer_avg_weld=peer_avg
+            )
             per_iso["iso_id"] = str(iso.id)
             per_iso["file_name"] = iso.file_name
             results.append(per_iso)

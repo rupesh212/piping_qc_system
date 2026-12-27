@@ -1,11 +1,11 @@
 import uuid
-from datetime import datetime
 from enum import Enum as PyEnum
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
+from app.core.time import utcnow_naive
 from app.database import Base
 
 
@@ -25,7 +25,7 @@ class ValidationResult(Base):
     rule_name = Column(String, nullable=False)
     result = Column(Enum(RuleResult, values_callable=lambda e: [m.value for m in e]), nullable=False)
     message = Column(String, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow_naive)
 
     iso = relationship("ISODrawing", back_populates="validation_results")
     line_list_entry = relationship("LineListEntry", back_populates="validation_results")

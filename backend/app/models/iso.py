@@ -1,11 +1,11 @@
 import uuid
-from datetime import datetime
 from enum import Enum as PyEnum
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
+from app.core.time import utcnow_naive
 from app.database import Base
 
 
@@ -29,7 +29,7 @@ class ISODrawing(Base):
     weld_count = Column(Integer, nullable=True)
     raw_ocr_text = Column(Text, nullable=True)
     status = Column(Enum(ISOStatus), default=ISOStatus.pending, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow_naive)
     processed_at = Column(DateTime, nullable=True)
 
     uploader = relationship("User", back_populates="iso_drawings")
