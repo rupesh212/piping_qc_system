@@ -30,6 +30,10 @@ export default function ISOUpload() {
   const [uploadError, setUploadError] = useState("");
   const [projectName, setProjectName] = useState("");
   const [revision, setRevision] = useState("");
+  const [supersedesId, setSupersedesId] = useState("");
+  const [exportResult, setExportResult] = useState("");
+  const [exportFromDate, setExportFromDate] = useState("");
+  const [exportToDate, setExportToDate] = useState("");
   const [validating, setValidating] = useState({});
   const [validationResults, setValidationResults] = useState({});
   const [search, setSearch] = useState("");
@@ -110,6 +114,7 @@ export default function ISOUpload() {
     form.append("file", file);
     form.append("project_name", projectName);
     if (revision.trim()) form.append("revision", revision.trim());
+    if (supersedesId) form.append("supersedes_id", supersedesId);
     try {
       const res = await api.post("/iso/upload", form, {
         headers: { "Content-Type": "multipart/form-data" },
@@ -119,6 +124,7 @@ export default function ISOUpload() {
           ? "ISO uploaded — OCR queued in background"
           : "ISO uploaded successfully";
       showToast(queuedMsg, "success");
+      setSupersedesId("");
       setSkip(0);
       fetchIsos(search, statusFilter, 0);
     } catch (err) {
@@ -144,10 +150,22 @@ export default function ISOUpload() {
     }
   };
 
+  const buildExportParams = (includeSummaryFilters = true) => {
+    const params = new URLSearchParams();
+    if (projectName.trim()) params.set("project_name", projectName.trim());
+    if (includeSummaryFilters) {
+      if (exportResult) params.set("result", exportResult);
+      if (exportFromDate) params.set("from_date", exportFromDate);
+      if (exportToDate) params.set("to_date", exportToDate);
+    }
+    const qs = params.toString();
+    return qs ? `?${qs}` : "";
+  };
+
   const handleExport = async () => {
     setExporting(true);
     try {
-      const res = await api.get("/reports/validation-summary", {
+      const res = await api.get(`/reports/validation-summary${buildExportParams(true)}`, {
         responseType: "blob",
       });
       const url = window.URL.createObjectURL(new Blob([res.data]));
@@ -199,7 +217,9 @@ export default function ISOUpload() {
   const handleExportXlsx = async () => {
     setExportingXlsx(true);
     try {
-      const res = await api.get("/reports/qc-report", { responseType: "blob" });
+      const res = await api.get(`/reports/qc-report${buildExportParams(false)}`, {
+        responseType: "blob",
+      });
       const url = window.URL.createObjectURL(new Blob([res.data]));
       const link = document.createElement("a");
       link.href = url;
@@ -314,6 +334,22 @@ export default function ISOUpload() {
                 className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-36 focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Supersedes (optional)</label>
+              <select
+                value={supersedesId}
+                onChange={(e) => setSupersedesId(e.target.value)}
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-64 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+              >
+                <option value="">None (new drawing)</option>
+                {isos.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.file_name}
+                    {item.revision ? ` (Rev ${item.revision})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <FileUpload
             onUpload={handleUpload}
@@ -388,6 +424,53 @@ export default function ISOUpload() {
                 {exporting ? "Exporting…" : "Export CSV"}
               </button>
             </div>
+          </div>
+
+          <div className="mb-4 flex flex-wrap items-end gap-3 text-xs bg-gray-50 p-3 rounded-lg border">
+            <div>
+              <label className="block text-gray-500 uppercase mb-1">CSV Result Filter</label>
+              <select
+                value={exportResult}
+                onChange={(e) => setExportResult(e.target.value)}
+                className="border border-gray-300 rounded px-2 py-1.5 bg-white"
+              >
+                <option value="">All results</option>
+                <option value="pass">Pass</option>
+                <option value="warning">Warning</option>
+                <option value="fail">Fail</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-gray-500 uppercase mb-1">From Date</label>
+              <input
+                type="date"
+                value={exportFromDate}
+                onChange={(e) => setExportFromDate(e.target.value)}
+                className="border border-gray-300 rounded px-2 py-1.5 bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-gray-500 uppercase mb-1">To Date</label>
+              <input
+                type="date"
+                value={exportToDate}
+                onChange={(e) => setExportToDate(e.target.value)}
+                className="border border-gray-300 rounded px-2 py-1.5 bg-white"
+              />
+            </div>
+            {(exportResult || exportFromDate || exportToDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExportResult("");
+                  setExportFromDate("");
+                  setExportToDate("");
+                }}
+                className="text-brand-600 hover:underline py-1.5"
+              >
+                Clear export filters
+              </button>
+            )}
           </div>
 
           <SearchFilter

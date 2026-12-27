@@ -16,19 +16,29 @@ class ApiService {
   final String baseUrl;
   final http.Client _client;
   String? _token;
+  String? _refreshToken;
+  Future<void> Function(String accessToken, String? refreshToken)?
+      onTokensRefreshed;
 
-  ApiService({required this.baseUrl, http.Client? client})
-      : _client = client ?? http.Client();
+  ApiService({
+    required this.baseUrl,
+    http.Client? client,
+    this.onTokensRefreshed,
+  }) : _client = client ?? http.Client();
 
-  /// Expose the current token so AuthProvider can persist it.
   String? get token => _token;
+  String? get refreshToken => _refreshToken;
 
-  void setToken(String token) {
+  void setToken(String token, {String? refreshToken}) {
     _token = token;
+    if (refreshToken != null) {
+      _refreshToken = refreshToken;
+    }
   }
 
   void clearToken() {
     _token = null;
+    _refreshToken = null;
   }
 
   Map<String, String> get _headers {
@@ -42,12 +52,23 @@ class ApiService {
     return headers;
   }
 
-  Future<http.Response> _get(String path) async {
-    final uri = Uri.parse('$baseUrl$path');
+  Future<http.Response> _sendWithRefresh(
+    Future<http.Response> Function() send, {
+    bool allowRefresh = true,
+  }) async {
     try {
-      final response = await _client
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 30));
+      final response = await send();
+      if (allowRefresh &&
+          response.statusCode == 401 &&
+          _refreshToken != null &&
+          _refreshToken!.isNotEmpty) {
+        final refreshed = await refreshAccessToken();
+        if (refreshed) {
+          final retry = await send();
+          _checkResponse(retry);
+          return retry;
+        }
+      }
       _checkResponse(response);
       return response;
     } on SocketException {
@@ -57,20 +78,22 @@ class ApiService {
     }
   }
 
-  Future<http.Response> _post(String path, Map<String, dynamic> body) async {
-    final uri = Uri.parse('$baseUrl$path');
-    try {
-      final response = await _client
-          .post(uri, headers: _headers, body: jsonEncode(body))
-          .timeout(const Duration(seconds: 30));
-      _checkResponse(response);
-      return response;
-    } on SocketException {
-      throw ApiException('Network error: unable to reach server');
-    } on http.ClientException catch (e) {
-      throw ApiException('HTTP client error: ${e.message}');
-    }
-  }
+  Future<http.Response> _get(String path) => _sendWithRefresh(
+        () => _client
+            .get(Uri.parse('$baseUrl$path'), headers: _headers)
+            .timeout(const Duration(seconds: 30)),
+      );
+
+  Future<http.Response> _post(String path, Map<String, dynamic> body) =>
+      _sendWithRefresh(
+        () => _client
+            .post(
+              Uri.parse('$baseUrl$path'),
+              headers: _headers,
+              body: jsonEncode(body),
+            )
+            .timeout(const Duration(seconds: 30)),
+      );
 
   void _checkResponse(http.Response response) {
     if (response.statusCode >= 400) {
@@ -87,11 +110,10 @@ class ApiService {
     }
   }
 
-  /// Authenticate and return true on success. Stores the received token.
+  /// Authenticate and return true on success. Stores access and refresh tokens.
   Future<bool> login(String username, String password) async {
     final uri = Uri.parse('$baseUrl/api/v1/auth/login');
     try {
-      // Backend expects JSON body with username and password
       final response = await _client
           .post(
             uri,
@@ -109,8 +131,9 @@ class ApiService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final token = data['access_token']?.toString();
+        final refresh = data['refresh_token']?.toString();
         if (token != null) {
-          setToken(token);
+          setToken(token, refreshToken: refresh);
           return true;
         }
       }
@@ -119,6 +142,51 @@ class ApiService {
       throw ApiException('Network error: unable to reach server');
     } on http.ClientException catch (e) {
       throw ApiException('HTTP client error: ${e.message}');
+    }
+  }
+
+  /// Rotate access & refresh tokens using POST /api/v1/auth/refresh.
+  Future<bool> refreshAccessToken() async {
+    if (_refreshToken == null || _refreshToken!.isEmpty) return false;
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/auth/refresh'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({'refresh_token': _refreshToken}),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) return false;
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final newAccess = data['access_token']?.toString();
+      final newRefresh = data['refresh_token']?.toString();
+      if (newAccess == null || newAccess.isEmpty) return false;
+      setToken(newAccess, refreshToken: newRefresh);
+      if (onTokensRefreshed != null) {
+        await onTokensRefreshed!(newAccess, _refreshToken);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Revoke the stored refresh token server-side on logout.
+  Future<void> logoutServer() async {
+    if (_refreshToken == null || _refreshToken!.isEmpty) return;
+    try {
+      await _client
+          .post(
+            Uri.parse('$baseUrl/api/v1/auth/logout'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refresh_token': _refreshToken}),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Best-effort revocation; local session is always cleared
     }
   }
 
@@ -147,17 +215,12 @@ class ApiService {
     };
     final uri = Uri.parse('$baseUrl/api/v1/iso/')
         .replace(queryParameters: queryParams);
-    try {
-      final response = await _client
+    final response = await _sendWithRefresh(
+      () => _client
           .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 30));
-      _checkResponse(response);
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } on SocketException {
-      throw ApiException('Network error: unable to reach server');
-    } on http.ClientException catch (e) {
-      throw ApiException('HTTP client error: ${e.message}');
-    }
+          .timeout(const Duration(seconds: 30)),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Trigger validation for a specific ISO drawing.
@@ -232,17 +295,12 @@ class ApiService {
     Map<String, dynamic> fields,
   ) async {
     final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId');
-    try {
-      final response = await _client
+    final response = await _sendWithRefresh(
+      () => _client
           .patch(uri, headers: _headers, body: jsonEncode(fields))
-          .timeout(const Duration(seconds: 30));
-      _checkResponse(response);
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } on SocketException {
-      throw ApiException('Network error: unable to reach server');
-    } on http.ClientException catch (e) {
-      throw ApiException('HTTP client error: ${e.message}');
-    }
+          .timeout(const Duration(seconds: 30)),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Upload an ISO image file with real byte-level progress reporting.

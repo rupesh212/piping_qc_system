@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,37 @@ class _ScanScreenState extends State<ScanScreen> {
   Map<String, dynamic>? _validationResult;
   String? _errorMessage;
   double _uploadProgress = 0;
+  Timer? _pollTimer;
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _pollUntilProcessed(String isoId) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) async {
+      if (!mounted) {
+        _pollTimer?.cancel();
+        return;
+      }
+      final api = context.read<AuthProvider>().apiService;
+      try {
+        final st = await api.getISOStatus(isoId);
+        final nextStatus = st['status']?.toString() ?? '';
+        if (nextStatus != 'queued' && nextStatus != 'processing') {
+          _pollTimer?.cancel();
+          final detail = await api.getISODetail(isoId);
+          if (mounted) {
+            setState(() => _uploadResult = detail);
+          }
+        }
+      } catch (_) {
+        // Keep polling on transient failures
+      }
+    });
+  }
 
   Future<void> _pickImage(ImageSource source) async {
     try {
@@ -35,6 +67,7 @@ class _ScanScreenState extends State<ScanScreen> {
         maxHeight: 2400,
       );
       if (picked != null) {
+        _pollTimer?.cancel();
         setState(() {
           _selectedFile = File(picked.path);
           _uploadResult = null;
@@ -54,6 +87,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _uploadAndProcess() async {
     if (_selectedFile == null) return;
+    _pollTimer?.cancel();
     setState(() {
       _uploading = true;
       _errorMessage = null;
@@ -76,6 +110,11 @@ class _ScanScreenState extends State<ScanScreen> {
           _uploadResult = result;
           _uploadProgress = 1.0;
         });
+        final status = result['status']?.toString();
+        final isoId = result['id']?.toString();
+        if (isoId != null && (status == 'queued' || status == 'processing')) {
+          _pollUntilProcessed(isoId);
+        }
       }
     } on ApiException catch (e) {
       if (mounted) setState(() => _errorMessage = e.message);
