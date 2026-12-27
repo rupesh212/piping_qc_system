@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     OCR_QUEUE_MODE: str = "background"  # "background" (non-blocking) or "sync"
     OCR_MAX_RETRIES: int = 2
     VISION_OCR_API_KEY: str = ""
+    VISION_OCR_BASE_URL: str = "https://api.openai.com/v1"
     VISION_OCR_MODEL: str = "gpt-4o-mini"
+    VISION_OCR_TIMEOUT_SECONDS: int = 60
     REDIS_URL: str = ""
     # Observability & Storage (Batch B)
     METRICS_TOKEN: str = ""
