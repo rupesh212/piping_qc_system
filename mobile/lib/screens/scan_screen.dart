@@ -64,13 +64,12 @@ class _ScanScreenState extends State<ScanScreen> {
 
     final api = context.read<AuthProvider>().apiService;
     try {
-      // Simulate progress in absence of streaming progress callback
-      for (int i = 1; i <= 5; i++) {
-        await Future.delayed(const Duration(milliseconds: 200));
-        if (mounted) setState(() => _uploadProgress = i * 0.1);
-      }
-
-      final result = await api.uploadISO(_selectedFile!);
+      final result = await api.uploadISO(
+        _selectedFile!,
+        onProgress: (progress) {
+          if (mounted) setState(() => _uploadProgress = progress);
+        },
+      );
 
       if (mounted) {
         setState(() {

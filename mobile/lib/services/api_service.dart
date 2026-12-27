@@ -196,17 +196,63 @@ class ApiService {
     }
   }
 
-  /// Upload an ISO image file and return the parsed response.
-  Future<Map<String, dynamic>> uploadISO(File file) async {
+  /// Fetch full details for a single ISO drawing.
+  Future<Map<String, dynamic>> getISODetail(String isoId) async {
+    final response = await _get('/api/v1/iso/$isoId');
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Fetch persisted validation results for an ISO drawing.
+  Future<Map<String, dynamic>> getISOResults(String isoId) async {
+    final response = await _get('/api/v1/iso/$isoId/results');
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Manually update extracted ISO fields.
+  Future<Map<String, dynamic>> updateISO(
+    String isoId,
+    Map<String, dynamic> fields,
+  ) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId');
+    try {
+      final response = await _client
+          .patch(uri, headers: _headers, body: jsonEncode(fields))
+          .timeout(const Duration(seconds: 30));
+      _checkResponse(response);
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } on SocketException {
+      throw ApiException('Network error: unable to reach server');
+    } on http.ClientException catch (e) {
+      throw ApiException('HTTP client error: ${e.message}');
+    }
+  }
+
+  /// Upload an ISO image file with real byte-level progress reporting.
+  Future<Map<String, dynamic>> uploadISO(
+    File file, {
+    void Function(double progress)? onProgress,
+  }) async {
     final uri = Uri.parse('$baseUrl/api/v1/iso/upload');
     final request = http.MultipartRequest('POST', uri);
     if (_token != null) {
       request.headers['Authorization'] = 'Bearer $_token';
     }
-    request.files.add(await http.MultipartFile.fromPath('file', file.path));
+    final totalBytes = await file.length();
+    int sentBytes = 0;
+    final byteStream = file.openRead().map((chunk) {
+      sentBytes += chunk.length;
+      if (onProgress != null && totalBytes > 0) {
+        onProgress((sentBytes / totalBytes).clamp(0.0, 1.0));
+      }
+      return chunk;
+    });
+    final filename = file.path.split(Platform.pathSeparator).last;
+    request.files.add(
+      http.MultipartFile('file', byteStream, totalBytes, filename: filename),
+    );
     try {
       final streamedResponse =
-          await request.send().timeout(const Duration(seconds: 120));
+          await _client.send(request).timeout(const Duration(seconds: 120));
       final response = await http.Response.fromStream(streamedResponse);
       _checkResponse(response);
       return jsonDecode(response.body) as Map<String, dynamic>;

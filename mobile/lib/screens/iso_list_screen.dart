@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/auth_provider.dart';
@@ -347,7 +348,9 @@ class _IsoDetailSheetState extends State<_IsoDetailSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final iso = widget.iso;
-    final rules = _validationResult?['rules'] as List<dynamic>? ?? [];
+    final rules = _validationResult?['results'] as List<dynamic>? ??
+        _validationResult?['rules'] as List<dynamic>? ??
+        [];
 
     return DraggableScrollableSheet(
       expand: false,
@@ -372,7 +375,9 @@ class _IsoDetailSheetState extends State<_IsoDetailSheet> {
             ),
             const SizedBox(height: 16),
             Text(
-              iso['filename']?.toString() ?? 'ISO Details',
+              iso['file_name']?.toString() ??
+                  iso['filename']?.toString() ??
+                  'ISO Details',
               style: theme.textTheme.titleLarge
                   ?.copyWith(fontWeight: FontWeight.bold),
             ),
@@ -388,6 +393,20 @@ class _IsoDetailSheetState extends State<_IsoDetailSheet> {
             _DetailRow('Uploaded', iso['created_at']?.toString() ?? '-'),
 
             const SizedBox(height: 16),
+            if (iso['id'] != null) ...[
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    context.push('/iso/${iso['id']}');
+                  },
+                  icon: const Icon(Icons.edit),
+                  label: const Text('Open Full Detail & Edit'),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -420,26 +439,38 @@ class _IsoDetailSheetState extends State<_IsoDetailSheet> {
               const SizedBox(height: 8),
               ...rules.map((rule) {
                 final r = rule as Map<String, dynamic>;
-                final passed = r['passed'] == true || r['result'] == 'pass';
+                final status = r['result']?.toString() ??
+                    (r['passed'] == true ? 'pass' : 'fail');
+                final isPass = status == 'pass';
+                final isWarn = status == 'warning';
                 return Card(
                   margin: const EdgeInsets.only(bottom: 6),
-                  color: passed
+                  color: isPass
                       ? Colors.green.shade50
-                      : Colors.red.shade50,
+                      : isWarn
+                          ? Colors.amber.shade50
+                          : Colors.red.shade50,
                   child: ListTile(
                     dense: true,
                     leading: Icon(
-                      passed ? Icons.check_circle : Icons.cancel,
-                      color: passed ? Colors.green : Colors.red,
+                      isPass
+                          ? Icons.check_circle
+                          : isWarn
+                              ? Icons.warning_amber
+                              : Icons.cancel,
+                      color: isPass
+                          ? Colors.green
+                          : isWarn
+                              ? Colors.orange
+                              : Colors.red,
                     ),
-                    title: Text(r['rule']?.toString() ??
-                        r['name']?.toString() ??
+                    title: Text(r['rule_name']?.toString() ??
+                        r['rule']?.toString() ??
                         'Rule'),
                     subtitle: r['message'] != null
                         ? Text(r['message'].toString())
                         : null,
-                    trailing: StatusBadge(
-                        status: passed ? 'pass' : 'fail'),
+                    trailing: StatusBadge(status: status),
                   ),
                 );
               }),
