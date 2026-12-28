@@ -1,106 +1,203 @@
 # Piping QA/QC Automation System
 
-An enterprise-grade system for automating piping isometric QA/QC validation — replacing manual checking done via Bluebeam, Excel, and manual review.
+An enterprise-grade system for automating piping isometric (ISO) QA/QC validation against Engineering Line Lists and Piping Material Specifications (PMS) — replacing manual checking across Bluebeam, Excel, and PDF markups.
 
-## Phase 1 — MVP Features
+## Key Capabilities
 
-- **ISO Module**: Upload PDF/image ISO drawings, extract line number/size/spec via OCR
-- **Line List Module**: Upload Excel line lists, parse and store entries
-- **PMS Module**: Upload Piping Material Specification Excel, validate spec/material/rating
-- **Rule Engine**: 5 cross-validation rules (spec_match, size_match, pms_spec_exists, pms_material_valid, pms_rating_check)
-- **Dashboard**: Real-time summary, error panel, line status tracking
-- **Auth**: JWT-based login with role-based access (Admin / QA / Site)
+- **Async ISO Drawing Ingestion & OCR**: Upload PDF/image isometric drawings (`queued` → `processing` → `processed` / `error`) with Pillow preprocessing, title-block cropping, bounded retries, per-field confidence scoring, pluggable OCR provider architecture (`tesseract` default, `vision` stub), and full revision chaining & diffing (`supersedes_id`).
+- **Line List & PMS Management**: Upload Excel (`.xlsx`/`.xls`) Line Lists and PMS matrices with batch metadata, search/pagination, safe deletion, and CSV/XLSX exports.
+- **8-Rule Cross-Validation Engine**: Automated single and batch validation covering spec, size, PMS existence/material/rating/size-range, routing (`from_equipment`/`to_equipment`), and BOM-vs-PMS consistency.
+- **Engineering Modules**: Per-ISO Bill of Materials (BOM) CRUD, CSV/XLSX bulk import, BOM-vs-PMS validation, Weld & NDT tracking, and SVG QR tag generation.
+- **Dashboards, Anomaly Detection & Reports**: KPI summary, error feed, per-line status, heuristic anomaly risk scoring, CSV/XLSX filtered exports, multi-sheet Excel dossier, and ReportLab **PDF QA/QC dossier** (`format=pdf`).
+- **Security & Observability**: JWT access tokens + rotating refresh tokens with revocation (`/auth/refresh`, `/auth/logout`), RBAC (`admin` / `qa` / `site`), audit logging, sliding-window login rate limiter (in-memory or Redis-backed), `X-Request-ID` tracing, structured JSON logs, `/health`, `/live`, `/ready`, Prometheus `/metrics` (optional Bearer token), and optional `SENTRY_DSN` hook.
+- **Multi-Client Ecosystem**:
+  - **Web App (`frontend/`)**: React 18, Vite 5, Tailwind CSS 3, Recharts, route-level code splitting (`React.lazy`), automatic 401 refresh rotation, accessible mobile drawer, ESLint 9, and Vitest.
+  - **Mobile App (`mobile/`)**: Flutter companion with refresh-token rotation, logout revocation, async OCR status polling, offline ISO list/detail cache, pending-edit write queue & replay, and conditional Android release signing (`key.properties`).
+  - **Navisworks Plugin (`navisworks_plugin/`)**: C# `.NET Framework 4.8` plugin for Autodesk Navisworks Manage 2024 with automatic 401 token refresh and 3D model status sync (`ModelSyncService.cs`).
 
 ## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| Backend | FastAPI + SQLAlchemy + PostgreSQL |
-| OCR | pytesseract + pdf2image |
-| Excel | pandas + openpyxl |
-| Auth | JWT (python-jose) + bcrypt |
-| Frontend | React 18 + Vite + Tailwind CSS |
-| Infrastructure | Docker + docker-compose |
+| Backend | FastAPI, SQLAlchemy 2.0, Alembic (`0001`–`0005`), PostgreSQL 15 |
+| OCR & Media | `pytesseract`, `pdf2image`, `Pillow`, `qrcode` |
+| Documents & Reports | `pandas`, `openpyxl`, `xlrd`, `reportlab` (PDF dossier) |
+| Auth & Security | `python-jose` (HS256 JWT), `bcrypt`, refresh-token rotation, sliding-window rate limiter |
+| Storage & Optional Infra | Local disk or lazy-loaded S3 (`STORAGE_BACKEND=local\|s3`), optional Redis limiter (`REDIS_URL`), optional Sentry (`SENTRY_DSN`) |
+| Frontend | React 18, React Router, Axios, Vite 5, Tailwind CSS 3, Recharts, ESLint 9, Vitest |
+| Mobile | Flutter (Dart) with `http`, `provider`, `shared_preferences` |
+| E2E & CI/CD | Playwright (`chromium` + `mobile-chrome`), GitHub Actions (backend/frontend/mobile/integration/CD), Terraform AWS scaffold |
+| Infrastructure | Docker + `docker-compose.yml` (`dev` / `prod` overlays), Nginx reverse proxy |
 
-## Quick Start
+## Quick Start (Docker Compose)
 
 ```bash
-# 1. Clone and configure
+# 1. Configure environment variables
 cp .env.example .env
-# Edit .env if needed (DB credentials, SECRET_KEY)
+# Edit .env and set a strong SECRET_KEY (32+ random chars) and database credentials
 
-# 2. Start all services
-docker-compose up --build
+# 2. Start services (default stack)
+docker compose up -d --build
 
-# 3. Run DB migrations + seed admin user
-docker-compose exec backend alembic upgrade head
-docker-compose exec backend python seed.py
+# Or use the development overlay (hot reload / dev mounts)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
-# 4. Open the app
-# Frontend:  http://localhost:3000
-# API docs:  http://localhost:8000/docs
-# Health:    http://localhost:8000/health
+# Or use the production overlay (gunicorn/uvicorn workers, hardened defaults)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
+# 3. Run DB migrations and seed the default admin account
+docker compose exec backend alembic upgrade head
+docker compose exec backend python seed.py
 ```
 
-### Default Credentials
+### Local Service URLs
+- **Web App (Nginx proxy):** `http://localhost:3000`
+- **API Docs (Swagger UI):** `http://localhost:8000/docs`
+- **Health / Probes / Metrics:** `/health`, `/live`, `/ready`, `/metrics`
 
+### Default Seeded Account
 | Username | Password | Role |
 |---|---|---|
-| admin | admin123 | Admin |
+| `admin` | `$SEED_ADMIN_PASSWORD` (defaults to `admin123` in dev) | `admin` |
 
-## API Endpoints
+> **Security note:** Always override `SECRET_KEY`, `POSTGRES_PASSWORD`, and `SEED_ADMIN_PASSWORD` in production.
 
+## Environment Variables
+
+See [`.env.example`](.env.example) for the complete template:
+
+| Variable | Default / Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection URI |
+| `SECRET_KEY` | JWT signing secret (required strong value in production) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime (default `60`) |
+| `UPLOAD_DIR` / `MAX_UPLOAD_SIZE_MB` | Local upload directory and size cap |
+| `OCR_PROVIDER` / `OCR_QUEUE_MODE` / `OCR_MAX_RETRIES` | `tesseract` (or `vision`), `async`/`sync`, retry bound |
+| `REDIS_URL` | Optional Redis URL enabling multi-worker login rate limiting |
+| `METRICS_TOKEN` | Optional Bearer token protecting `GET /metrics` |
+| `SENTRY_DSN` | Optional Sentry DSN (requires `sentry-sdk` installed) |
+| `STORAGE_BACKEND` / `S3_BUCKET` / `S3_REGION` | `local` (default) or `s3` (lazy-imports `boto3`) |
+
+## Validation Rules (8 Rules)
+
+| # | Rule | Logic |
+|---|---|---|
+| 1 | `spec_match` | ISO spec matches Line List spec |
+| 2 | `size_match` | ISO pipe size matches Line List pipe size |
+| 3 | `pms_spec_exists` | Spec code exists in PMS |
+| 4 | `pms_material_valid` | PMS material is non-empty |
+| 5 | `pms_rating_check` | PMS pressure rating is non-empty |
+| 6 | `pms_size_range_check` | ISO pipe size falls within PMS `size_range` |
+| 7 | `routing_match` | ISO `from_equipment` / `to_equipment` match Line List |
+| 8 | `bom_pms_consistency` | Every ISO BOM entry is compatible with the PMS matrix |
+
+## API Endpoints Overview
+
+### Auth & Users
 | Method | Path | Description |
 |---|---|---|
-| POST | /api/v1/auth/login | Login → JWT token |
-| POST | /api/v1/auth/register | Create user (admin only) |
-| GET | /api/v1/auth/me | Current user |
-| POST | /api/v1/iso/upload | Upload ISO drawing |
-| GET | /api/v1/iso/ | List ISOs |
-| POST | /api/v1/iso/{id}/validate | Run rule engine |
-| POST | /api/v1/linelist/upload | Upload Line List Excel |
-| GET | /api/v1/linelist/{batch_id} | Get line list entries |
-| POST | /api/v1/pms/upload | Upload PMS Excel |
-| GET | /api/v1/pms/{batch_id} | Get PMS entries |
-| GET | /api/v1/dashboard/summary | KPI summary |
-| GET | /api/v1/dashboard/errors | Recent errors |
-| GET | /api/v1/dashboard/line-status | Per-line status |
+| `POST` | `/api/v1/auth/login` | Login → `access_token` + `refresh_token` |
+| `POST` | `/api/v1/auth/refresh` | Rotate refresh token → new token pair |
+| `POST` | `/api/v1/auth/logout` | Revoke refresh token |
+| `POST` | `/api/v1/auth/register` | Create user (`admin` only) |
+| `GET` | `/api/v1/auth/me` | Current user profile |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/users/{id}` | List, update role/status, deactivate users (`admin` only) |
 
-## Validation Rules
+### ISO Drawings, Revisions & Async OCR
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/v1/iso/upload` | Upload ISO drawing (supports optional `project_name`, `revision`, `supersedes_id`) |
+| `GET` | `/api/v1/iso/` | Paginated/filtered ISO list |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/iso/{id}` | Fetch, edit metadata/supersedes link, or delete ISO |
+| `GET` | `/api/v1/iso/{id}/status` | Poll async OCR processing status & confidence |
+| `POST` | `/api/v1/iso/{id}/reprocess` | Re-run OCR extraction |
+| `POST` | `/api/v1/iso/{id}/validate` | Run all 8 validation rules |
+| `POST` | `/api/v1/iso/validate-batch` | Batch-validate multiple ISOs |
+| `GET` | `/api/v1/iso/{id}/results` | Retrieve persisted validation results |
+| `GET` | `/api/v1/iso/{id}/revisions` | Revision chain for a drawing |
+| `GET` | `/api/v1/iso/{id}/diff/{other_id}` | Field-level diff between two revisions |
 
-| Rule | Logic |
-|---|---|
-| `spec_match` | ISO spec == Line List spec |
-| `size_match` | ISO pipe size == Line List pipe size |
-| `pms_spec_exists` | Spec code exists in PMS |
-| `pms_material_valid` | PMS material is non-empty |
-| `pms_rating_check` | PMS rating is non-empty |
+### Engineering (BOM, Welds & QR)
+| Method | Path | Description |
+|---|---|---|
+| `GET` / `POST` | `/api/v1/iso/{id}/bom` | List / create BOM entries |
+| `POST` | `/api/v1/iso/{id}/bom/import` | Bulk import BOM entries from `.csv` / `.xlsx` / `.xls` |
+| `POST` | `/api/v1/iso/{id}/bom/validate` | Validate BOM entries against PMS |
+| `PATCH` / `DELETE` | `/api/v1/iso/{id}/bom/{entry_id}` | Update or remove a BOM entry |
+| `GET` / `POST` | `/api/v1/iso/{id}/welds` | List / create weld & NDT records |
+| `PATCH` / `DELETE` | `/api/v1/iso/{id}/welds/{weld_id}` | Update or remove a weld record |
+| `GET` | `/api/v1/iso/{id}/qr` | Download SVG QR code tag for the ISO |
+
+### Line List, PMS, Dashboard, Reports & Audit Logs
+| Method | Path | Description |
+|---|---|---|
+| `POST` / `GET` / `DELETE` | `/api/v1/linelist/...` | Upload, list batches, search entries, delete batch |
+| `POST` / `GET` / `DELETE` | `/api/v1/pms/...` | Upload, list batches, search entries, delete batch |
+| `GET` | `/api/v1/dashboard/summary` | KPI totals and pass rate |
+| `GET` | `/api/v1/dashboard/errors` | Recent validation failures |
+| `GET` | `/api/v1/dashboard/line-status` | Per-line validation status & error counts |
+| `GET` | `/api/v1/dashboard/anomaly-report` | Heuristic anomaly & risk scoring report |
+| `GET` | `/api/v1/reports/validation-summary` | Filtered export (`format=csv` or `format=xlsx`) |
+| `GET` | `/api/v1/reports/qc-report` | Multi-sheet Excel dossier (`format=xlsx`) or ReportLab PDF (`format=pdf`) |
+| `GET` | `/api/v1/reports/pms-export/{batch_id}` | Export PMS batch CSV |
+| `GET` | `/api/v1/audit-logs/` | Paginated, filterable audit trail (`admin` only) |
+| `GET` | `/health`, `/live`, `/ready`, `/metrics` | Probes and Prometheus metrics |
+
+## Testing & Verification
+
+```bash
+# Backend (requires PostgreSQL & requirements-dev.txt)
+cd backend
+alembic upgrade head
+pytest -q --cov=app --cov-report=term-missing
+
+# Frontend lint, unit/component tests & production build
+cd frontend
+npm ci
+npm run lint
+npm test
+npm run build
+
+# End-to-End Playwright tests (against running Docker Compose stack on :3000)
+cd e2e
+npm install
+npx playwright install chromium
+npm run test:e2e
+
+# Flutter mobile checks
+cd mobile
+flutter analyze
+flutter test
+```
+
+## Operations, CI/CD & Infrastructure
+
+- **Database Backups:** `scripts/backup.sh` performs timestamped `pg_dump` backups with retention cleanup.
+- **Terraform Scaffold:** `infra/terraform/` provides an AWS starter layout (VPC/RDS/encrypted S3 bucket/ECS variables & outputs). See [`infra/terraform/README.md`](infra/terraform/README.md).
+- **CI Workflows (`.github/workflows/`):**
+  - `backend-ci.yml`: Python syntax check, Alembic migrations, seed, `pytest --cov`, advisory `pip-audit`, live API smoke tests, and Docker build.
+  - `frontend-ci.yml`: ESLint, advisory `npm audit --audit-level=high`, Vitest, Vite production build, and Nginx Docker smoke test.
+  - `mobile-ci.yml`: `flutter analyze`, unit tests, and Android build check.
+  - `integration-ci.yml`: Full Docker Compose stack spin-up, nginx proxy API tests, and Playwright E2E (`chromium` + `mobile-chrome`).
+  - `cd.yml`: Publishes container images to GHCR (deploy target pluggable via secrets).
 
 ## Project Structure
 
-```
+```text
 piping_qc_system/
-├── backend/
-│   ├── app/
-│   │   ├── api/v1/          # Route handlers
-│   │   ├── core/            # JWT + deps
-│   │   ├── models/          # SQLAlchemy ORM
-│   │   ├── schemas/         # Pydantic schemas
-│   │   ├── services/        # OCR, Excel, Rule Engine
-│   │   └── utils/
-│   ├── alembic/             # DB migrations
-│   └── seed.py
-├── frontend/
-│   └── src/
-│       ├── pages/           # Dashboard, ISO, LineList, PMS, Login
-│       ├── components/      # Navbar, FileUpload, DataTable, StatusBadge
-│       └── contexts/        # AuthContext
-└── docker-compose.yml
+├── backend/                  # FastAPI app, Alembic (0001-0005), pytest suite
+│   ├── app/api/v1/           # auth, users, iso, engineering, line_list, pms, dashboard, reports, audit_logs
+│   ├── app/core/             # security, deps, logging, metrics, rate_limit, time
+│   ├── app/models/           # SQLAlchemy ORM models
+│   ├── app/schemas/          # Pydantic v2 schemas
+│   ├── app/services/         # ocr_service, ocr_parsers, ocr_worker, rule_engine, excel_service, pdf_service, qr_service, storage, ai_service, audit_service
+│   └── tests/                # test_unit.py, test_api.py
+├── frontend/                 # React 18 + Vite + Tailwind + ESLint + Vitest
+├── mobile/                   # Flutter app + offline cache/sync + RELEASE_CHECKLIST.md
+├── navisworks_plugin/        # Autodesk Navisworks Manage 2024 C# plugin
+├── e2e/                      # Playwright smoke tests
+├── infra/terraform/          # AWS Terraform scaffold
+├── scripts/backup.sh         # PostgreSQL backup utility
+├── docker-compose.yml        # Base stack (+ .dev.yml and .prod.yml overlays)
+└── .github/workflows/        # CI/CD workflows
 ```
-
-## Roadmap
-
-- **Phase 2**: Navisworks plugin, routing comparison, BOM validation
-- **Phase 3**: AI-powered ISO parser (LayoutLMv3 + YOLOv8)
-- **Phase 4**: Unity 3D viewer, QR weld tracking, Flutter mobile app
-- **Phase 5**: CI/CD, cloud deployment (AWS/Azure), monitoring

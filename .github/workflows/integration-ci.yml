@@ -120,6 +120,17 @@ jobs:
           print('Integration PMS upload OK — total:', data['total'])
           "
 
+      - name: Integration — Playwright E2E smoke tests
+        env:
+          E2E_BASE_URL: http://localhost:3000
+          E2E_USERNAME: admin
+          E2E_PASSWORD: admin123
+        run: |
+          cd e2e
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- --project=chromium --project=mobile-chrome
+
       - name: Docker service logs on failure
         if: failure()
         run: |

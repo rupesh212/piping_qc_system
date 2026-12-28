@@ -403,6 +403,118 @@ class TestBatchBServices:
         assert isinstance(limiter, SlidingWindowRateLimiter)
 
 
+class TestBatchCCoverage:
+    def test_sliding_window_rate_limiter_reset_and_limit(self):
+        from app.core.rate_limit import SlidingWindowRateLimiter
+
+        lim = SlidingWindowRateLimiter(max_attempts=2, window_seconds=60)
+        assert lim.allow("k1")[0] is True
+        assert lim.allow("k1")[0] is True
+        allowed, retry_after = lim.allow("k1")
+        assert allowed is False and retry_after >= 1
+        lim.reset("k1")
+        assert lim.allow("k1")[0] is True
+        lim.reset()
+        assert lim.allow("k1")[0] is True
+
+    def test_redis_rate_limiter_allow_block_fallback_and_reset(self):
+        from unittest.mock import MagicMock
+        from app.core.rate_limit import RedisSlidingWindowRateLimiter
+
+        lim = RedisSlidingWindowRateLimiter.__new__(RedisSlidingWindowRateLimiter)
+        lim.max_attempts = 2
+        lim.window_seconds = 60
+        lim.prefix = "rl:"
+        from app.core.rate_limit import SlidingWindowRateLimiter
+        lim._fallback = SlidingWindowRateLimiter(2, 60)
+
+        fake_redis = MagicMock()
+        pipe = MagicMock()
+        pipe.execute.side_effect = [[0, 1], [1, True], [0, 2]]
+        fake_redis.pipeline.return_value = pipe
+        lim._redis = fake_redis
+
+        assert lim.allow("u1") == (True, 0)
+        assert lim.allow("u1") == (False, 60)
+
+        # Fallback to in-memory when Redis raises
+        fake_redis.pipeline.side_effect = RuntimeError("conn refused")
+        assert lim.allow("u2")[0] is True
+
+        # Reset single key and all keys
+        fake_redis.scan_iter.return_value = [b"rl:u1"]
+        lim.reset("u1")
+        fake_redis.delete.assert_called_with("rl:u1")
+        lim.reset()
+        fake_redis.delete.assert_called_with(b"rl:u1")
+
+    def test_ocr_worker_sanitize_error(self):
+        from app.services.ocr_worker import _sanitize_error
+
+        assert _sanitize_error(ValueError("")) == "ValueError"
+        long_msg = _sanitize_error(RuntimeError("x" * 300))
+        assert long_msg.startswith("RuntimeError: ") and long_msg.endswith("…")
+
+    def test_ocr_service_extract_text_mocked(self):
+        from unittest.mock import MagicMock, patch
+        from PIL import Image
+        from app.services import ocr_service
+
+        dummy_img = Image.new("RGB", (120, 80), color="white")
+        with patch.object(ocr_service, "OCR_AVAILABLE", True), \
+             patch.object(ocr_service.pytesseract, "image_to_string", return_value="LINE NO: 4\"-PW-100-A1A"), \
+             patch.object(ocr_service.pytesseract, "image_to_data", return_value={"text": ["LINE", "A1A", ""], "conf": ["95", "bad", "-1"]}), \
+             patch.object(ocr_service, "convert_from_path", return_value=[dummy_img]):
+            text, wc = ocr_service.extract_text_with_confidence("/tmp/sample.pdf")
+            assert "4\"-PW-100-A1A" in text
+            assert wc == [("LINE", 95.0)]
+            assert "4\"-PW-100-A1A" in ocr_service.extract_text("/tmp/sample.pdf")
+
+        with patch.object(ocr_service, "OCR_AVAILABLE", True), \
+             patch.object(ocr_service.Image, "open", return_value=dummy_img), \
+             patch.object(ocr_service.pytesseract, "image_to_string", return_value="SPEC: A1A"), \
+             patch.object(ocr_service.pytesseract, "image_to_data", side_effect=RuntimeError("no tsv")):
+            text_img, wc_img = ocr_service.extract_text_with_confidence("/tmp/sample.png")
+            assert "SPEC: A1A" in text_img
+            assert wc_img == []
+
+        with patch.object(ocr_service, "OCR_AVAILABLE", False):
+            assert ocr_service.extract_text_with_confidence("/tmp/sample.png") == ("", [])
+
+    def test_ocr_parsers_tesseract_extract_mocked(self):
+        from unittest.mock import patch
+        from app.services.ocr_parsers import TesseractOCRParser
+
+        parser = TesseractOCRParser()
+        with patch(
+            "app.services.ocr_service.extract_text_with_confidence",
+            return_value=("LINE NO: 4\"-PW-100-A1A\nSPEC: A1A\nSIZE: 4\"", [("A1A", 92.0)]),
+        ):
+            res = parser.extract("/tmp/mock.png")
+        assert res.provider == "tesseract"
+        assert res.fields["spec"] == "A1A"
+        assert isinstance(res.confidence, dict)
+
+    def test_s3_storage_backend_with_mock_client(self):
+        from unittest.mock import MagicMock
+        from app.services.storage import S3StorageBackend
+
+        store = S3StorageBackend.__new__(S3StorageBackend)
+        store.bucket = "test-bucket"
+        store.region = "us-east-1"
+        body = MagicMock()
+        body.read.return_value = b"pdf-bytes"
+        client = MagicMock()
+        client.get_object.return_value = {"Body": body}
+        store._client = lambda: client
+
+        uri = store.save_bytes("iso/a.pdf", b"pdf-bytes")
+        assert uri == "s3://test-bucket/iso/a.pdf"
+        assert store.read_bytes("iso/a.pdf") == b"pdf-bytes"
+        store.delete("iso/a.pdf")
+        client.delete_object.assert_called_once_with(Bucket="test-bucket", Key="iso/a.pdf")
+
+
 class TestVisionLLMOCRParser:
     def test_extract_parses_fenced_json_and_backfills_from_raw_text(self):
         import json
