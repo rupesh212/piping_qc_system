@@ -31,7 +31,7 @@ app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0")
 
 # Build allowed origins list from env (comma-separated), defaulting to localhost
 _raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+_allowed_origins = [o.strip().rstrip("/") for o in _raw_origins.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,

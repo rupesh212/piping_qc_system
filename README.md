@@ -177,6 +177,15 @@ flutter test
 - **Android APK:** Download the `debug-apk` artifact from any green **Mobile CI** run to install on an Android device or emulator.
 - **Interactive web UI (Codespaces):** Click **Code → Codespaces → Create codespace on main**. The [`.devcontainer/`](.devcontainer/devcontainer.json) bootstrap automatically starts Docker Compose, runs migrations, seeds `admin` / `admin123`, and forwards ports `3000` (Web App) and `8000` (Swagger `/docs`).
 
+### Free Live Hosting (Neon + Render)
+Deploy a permanent free, no-credit-card live URL using the root [`render.yaml`](render.yaml) Blueprint paired with [Neon](https://neon.com/pricing) free PostgreSQL:
+1. Create a free PostgreSQL database on **Neon** (recommended region: Singapore `ap-southeast-1`) and copy the **direct** connection string (`postgresql://...?sslmode=require`).
+2. On **Render**, click **New → Blueprint** → connect this repository (select `main`).
+3. Fill the prompted env vars:
+   - `piping-qc-api`: paste Neon `DATABASE_URL`, choose a strong `SEED_ADMIN_PASSWORD` (used once by idempotent `seed.py`), and set `CORS_ORIGINS` to your `piping-qc-web` URL (e.g. `https://piping-qc-web.onrender.com`).
+   - `piping-qc-web`: set `VITE_API_URL` to your `piping-qc-api` URL (e.g. `https://piping-qc-api.onrender.com`) and trigger a redeploy if the API URL wasn't known during the first build.
+4. *(Note: Render free web services sleep when idle and use ephemeral local disk; configure `STORAGE_BACKEND=s3` for persistent file uploads.)*
+
 ## Operations, CI/CD & Infrastructure
 
 - **Database Backups:** `scripts/backup.sh` performs timestamped `pg_dump` backups with retention cleanup.
