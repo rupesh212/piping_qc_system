@@ -8,6 +8,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/iso_detail_screen.dart';
 import 'screens/iso_list_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/qr_scanner_screen.dart';
 import 'screens/scan_screen.dart';
 import 'screens/settings_screen.dart';
 
@@ -73,6 +74,10 @@ class _PipingQcAppState extends State<PipingQcApp> {
         GoRoute(
           path: '/scan',
           builder: (context, state) => const ScanScreen(),
+        ),
+        GoRoute(
+          path: '/qr-scan',
+          builder: (context, state) => const QrScannerScreen(),
         ),
         GoRoute(
           path: '/settings',

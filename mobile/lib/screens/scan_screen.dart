@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -80,6 +81,32 @@ class _ScanScreenState extends State<ScanScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Could not pick image: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickPdf() async {
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+      );
+      final path = files.isNotEmpty ? files.first.path : null;
+      if (path != null) {
+        _pollTimer?.cancel();
+        setState(() {
+          _selectedFile = File(path);
+          _uploadResult = null;
+          _validationResult = null;
+          _errorMessage = null;
+          _uploadProgress = 0;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not pick PDF: $e')),
         );
       }
     }
@@ -180,9 +207,9 @@ class _ScanScreenState extends State<ScanScreen> {
           children: [
             // Image picker area
             if (_selectedFile == null) ...[
-              _PickerArea(onPick: _pickImage),
+              _PickerArea(onPick: _pickImage, onPickPdf: _pickPdf),
             ] else ...[
-              _ImagePreview(file: _selectedFile!),
+              _FilePreview(file: _selectedFile!),
               const SizedBox(height: 12),
 
               // Upload button
@@ -338,9 +365,10 @@ class _ScanScreenState extends State<ScanScreen> {
 }
 
 class _PickerArea extends StatelessWidget {
-  const _PickerArea({required this.onPick});
+  const _PickerArea({required this.onPick, required this.onPickPdf});
 
   final void Function(ImageSource) onPick;
+  final VoidCallback onPickPdf;
 
   @override
   Widget build(BuildContext context) {
@@ -355,7 +383,7 @@ class _PickerArea extends StatelessWidget {
           child: Column(
             children: [
               Icon(
-                Icons.add_photo_alternate_outlined,
+                Icons.upload_file_outlined,
                 size: 72,
                 color: theme.colorScheme.primary,
               ),
@@ -366,7 +394,7 @@ class _PickerArea extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Tap to choose from gallery or use camera below',
+                'Choose an image or PDF drawing, or use the camera below',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -375,7 +403,14 @@ class _PickerArea extends StatelessWidget {
               const SizedBox(height: 24),
               Wrap(
                 spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
                 children: [
+                  OutlinedButton.icon(
+                    onPressed: onPickPdf,
+                    icon: const Icon(Icons.picture_as_pdf),
+                    label: const Text('Pick PDF'),
+                  ),
                   OutlinedButton.icon(
                     onPressed: () => onPick(ImageSource.gallery),
                     icon: const Icon(Icons.photo_library),
@@ -396,13 +431,50 @@ class _PickerArea extends StatelessWidget {
   }
 }
 
-class _ImagePreview extends StatelessWidget {
-  const _ImagePreview({required this.file});
+class _FilePreview extends StatelessWidget {
+  const _FilePreview({required this.file});
 
   final File file;
 
   @override
   Widget build(BuildContext context) {
+    final isPdf = file.path.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      final theme = Theme.of(context);
+      final name = file.path.split(Platform.pathSeparator).last;
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            children: [
+              Icon(Icons.picture_as_pdf, size: 48, color: Colors.red.shade700),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: theme.textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'PDF document ready to upload',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: Image.file(
