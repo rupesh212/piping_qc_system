@@ -6,6 +6,8 @@ Terraform starter configuration for deploying **Piping QA/QC System** on AWS wit
 - **AWS Secrets Manager** entry for `SECRET_KEY` and optional `VISION_OCR_API_KEY`.
 - Private, scan-on-push **ECR repositories** (`backend_ecr_repository_url`, `frontend_ecr_repository_url`) keeping the last 10 images.
 - **ECS Fargate cluster** (`ecs_cluster_name`) with Container Insights and 30-day CloudWatch log groups.
+- **IAM & Optional GitHub OIDC (`iam.tf`)**: ECS execution role (`ecs_execution_role_arn`), scoped S3 task role (`ecs_task_role_arn`), and optional GitHub Actions OIDC deploy role (`github_deploy_role_arn`, enabled when `var.github_repo` is set).
+- **Task Definition Templates (`../ecs/`)**: Ready-to-customize `backend-task-def.json` and `frontend-task-def.json` matching `.github/workflows/cd.yml`.
 
 ## Provisioning with Terraform
 ```bash
@@ -14,7 +16,8 @@ terraform init
 terraform plan \
   -var="environment=staging" \
   -var='subnet_ids=["subnet-aaa","subnet-bbb"]' \
-  -var='vpc_security_group_ids=["sg-ccc"]'
+  -var='vpc_security_group_ids=["sg-ccc"]' \
+  -var="github_repo=rupesh212/piping_qc_system"
 ```
 Supply `TF_VAR_db_password` via environment variable or CI secret store (never commit secrets).
 
