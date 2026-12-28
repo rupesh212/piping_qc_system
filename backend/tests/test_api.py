@@ -759,3 +759,229 @@ def test_audit_logs_filters_and_validation(client, admin_headers):
     bad = client.get("/api/v1/audit-logs/?from_date=not-a-date", headers=headers)
     assert bad.status_code == 400
     assert "Invalid date/datetime" in bad.json()["detail"]
+
+
+def test_iso_upload_reprocess_and_file_download(client, admin_headers):
+    import io
+    import uuid
+    from unittest.mock import patch
+    from app.database import SessionLocal
+    from app.models.iso import ISODrawing
+    from app.services.ocr_parsers import OCRResult
+    from app.utils.file_utils import remove_file_safe
+
+    headers, _, _ = admin_headers
+    fake_pdf = b"%PDF-1.4\n%coverage-test\n"
+
+    class _FakeParser:
+        name = "tesseract"
+
+        def extract(self, _path):
+            return OCRResult(
+                raw_text='LINE 6"-CW-900-A1A',
+                fields={"line_number": '6"-CW-900-A1A', "pipe_size": '6"', "spec": "A1A"},
+                confidence={"overall": 0.9},
+                provider="tesseract",
+            )
+
+    # Invalid supersedes_id returns 404
+    bad_sup = client.post(
+        "/api/v1/iso/upload",
+        headers=headers,
+        data={"project_name": "Proj-Cov", "supersedes_id": str(uuid.uuid4()), "sync": "true"},
+        files={"file": ("cov.pdf", io.BytesIO(fake_pdf), "application/pdf")},
+    )
+    assert bad_sup.status_code == 404
+
+    with patch("app.services.ocr_worker.get_ocr_parser", return_value=_FakeParser()):
+        up = client.post(
+            "/api/v1/iso/upload",
+            headers=headers,
+            data={"project_name": "Proj-Cov", "revision": "a", "sync": "true"},
+            files={"file": ("cov.pdf", io.BytesIO(fake_pdf), "application/pdf")},
+        )
+    assert up.status_code == 200
+    iso_id = up.json()["id"]
+    assert up.json()["revision"] == "A"
+    assert up.json()["status"] == "processed"
+
+    # List filters: search + status + include_superseded=false
+    lst = client.get(
+        "/api/v1/iso/?search=CW-900&status=processed&include_superseded=false",
+        headers=headers,
+    )
+    assert lst.status_code == 200
+    assert any(item["id"] == iso_id for item in lst.json()["items"])
+
+    # Invalid status filter returns 400
+    assert client.get("/api/v1/iso/?status=bogus", headers=headers).status_code == 400
+
+    # Download local file
+    dl = client.get(f"/api/v1/iso/{iso_id}/file", headers=headers)
+    assert dl.status_code == 200
+    assert dl.content == fake_pdf
+
+    # Reprocess sync
+    with patch("app.services.ocr_worker.get_ocr_parser", return_value=_FakeParser()):
+        rep = client.post(f"/api/v1/iso/{iso_id}/reprocess?sync=true", headers=headers)
+    assert rep.status_code == 200
+    assert rep.json()["status"] == "processed"
+
+    # Reprocess & download 404 paths
+    missing_id = str(uuid.uuid4())
+    assert client.post(f"/api/v1/iso/{missing_id}/reprocess", headers=headers).status_code == 404
+    assert client.get(f"/api/v1/iso/{missing_id}/file", headers=headers).status_code == 404
+
+    # Mocked S3 download branch
+    db = SessionLocal()
+    orig_path = None
+    try:
+        row = db.query(ISODrawing).filter(ISODrawing.id == uuid.UUID(iso_id)).first()
+        orig_path = row.file_path
+        row.file_path = "s3://test-bucket/iso/cov.pdf"
+        db.commit()
+        with patch("app.api.v1.iso.read_stored_bytes", return_value=b"%PDF-s3"):
+            s3_dl = client.get(f"/api/v1/iso/{iso_id}/file", headers=headers)
+        assert s3_dl.status_code == 200
+        assert s3_dl.content == b"%PDF-s3"
+
+        with patch("app.api.v1.iso.read_stored_bytes", side_effect=FileNotFoundError("gone")):
+            assert client.get(f"/api/v1/iso/{iso_id}/file", headers=headers).status_code == 404
+
+        with patch("app.api.v1.iso.stored_file_exists", return_value=False):
+            assert client.post(f"/api/v1/iso/{iso_id}/reprocess", headers=headers).status_code == 404
+
+        db.delete(row)
+        db.commit()
+    finally:
+        db.close()
+        if orig_path:
+            remove_file_safe(orig_path)
+
+
+def test_engineering_bom_and_weld_crud_edge_cases(client, admin_headers):
+    import uuid
+    from app.database import SessionLocal
+    from app.models.iso import ISODrawing, ISOStatus
+
+    headers, admin_id, _ = admin_headers
+    db = SessionLocal()
+    iso_row = ISODrawing(
+        file_name="eng-cov.pdf",
+        file_path="/app/uploads/eng-cov.pdf",
+        uploaded_by=admin_id,
+        project_name="Proj-EngCov",
+        line_number='4"-PW-888-A1A',
+        pipe_size='4"',
+        spec="A1A",
+        status=ISOStatus.processed,
+    )
+    db.add(iso_row)
+    db.commit()
+    db.refresh(iso_row)
+    iso_id = str(iso_row.id)
+    db.close()
+
+    try:
+        # BOM create -> update -> delete + 404s
+        b_create = client.post(
+            f"/api/v1/iso/{iso_id}/bom",
+            headers=headers,
+            json={"item_no": "1", "component_type": "PIPE", "spec": "a1a", "pipe_size": '4"', "quantity": 2},
+        )
+        assert b_create.status_code == 201
+        bom_id = b_create.json()["id"]
+
+        b_patch = client.patch(
+            f"/api/v1/iso/{iso_id}/bom/{bom_id}",
+            headers=headers,
+            json={"description": "Updated pipe", "spec": " b1b ", "quantity": 3},
+        )
+        assert b_patch.status_code == 200
+        assert b_patch.json()["spec"] == "B1B"
+        assert b_patch.json()["quantity"] == 3
+
+        assert client.delete(f"/api/v1/iso/{iso_id}/bom/{bom_id}", headers=headers).status_code == 200
+        missing_bom = str(uuid.uuid4())
+        assert client.patch(f"/api/v1/iso/{iso_id}/bom/{missing_bom}", headers=headers, json={"quantity": 1}).status_code == 404
+        assert client.delete(f"/api/v1/iso/{iso_id}/bom/{missing_bom}", headers=headers).status_code == 404
+
+        # Weld create -> delete + 404
+        w_create = client.post(
+            f"/api/v1/iso/{iso_id}/welds",
+            headers=headers,
+            json={"weld_number": "W-901", "weld_type": "BW", "pipe_size": '4"'},
+        )
+        assert w_create.status_code == 201
+        weld_id = w_create.json()["id"]
+        assert client.delete(f"/api/v1/iso/{iso_id}/welds/{weld_id}", headers=headers).status_code == 200
+        assert client.delete(f"/api/v1/iso/{iso_id}/welds/{uuid.uuid4()}", headers=headers).status_code == 404
+    finally:
+        db = SessionLocal()
+        try:
+            row = db.query(ISODrawing).filter(ISODrawing.id == uuid.UUID(iso_id)).first()
+            if row:
+                db.delete(row)
+                db.commit()
+        finally:
+            db.close()
+
+
+def test_linelist_and_reports_edge_cases(client, admin_headers):
+    import io
+    import pandas as pd
+
+    headers, _, _ = admin_headers
+    buf = io.BytesIO()
+    df = pd.DataFrame(
+        [
+            {
+                "line_number": '6"-LLCOV-101-A1A',
+                "pipe_size": '6"',
+                "spec": "A1A",
+                "from_equipment": "P-10",
+                "to_equipment": "V-20",
+                "fluid": "CW",
+            }
+        ]
+    )
+    df.to_excel(buf, index=False)
+    buf.seek(0)
+
+    up = client.post(
+        "/api/v1/linelist/upload",
+        headers=headers,
+        files={
+            "file": (
+                "ll_cov.xlsx",
+                buf,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert up.status_code == 200
+    batch_id = up.json()["batch_id"]
+
+    try:
+        # Search + status filter
+        got = client.get(
+            f"/api/v1/linelist/{batch_id}?search=LLCOV-101&status=pending",
+            headers=headers,
+        )
+        assert got.status_code == 200
+        assert got.json()["total"] == 1
+
+        # Invalid status -> 400; missing batch -> 404
+        assert client.get(f"/api/v1/linelist/{batch_id}?status=nope", headers=headers).status_code == 400
+        assert client.get("/api/v1/linelist/does-not-exist", headers=headers).status_code == 404
+        assert client.delete("/api/v1/linelist/does-not-exist", headers=headers).status_code == 404
+
+        # Line list CSV export + missing batch 404s
+        ll_csv = client.get(f"/api/v1/reports/line-list-export/{batch_id}", headers=headers)
+        assert ll_csv.status_code == 200
+        assert "LLCOV-101" in ll_csv.text
+        assert client.get("/api/v1/reports/line-list-export/does-not-exist", headers=headers).status_code == 404
+        assert client.get("/api/v1/reports/pms-export/does-not-exist", headers=headers).status_code == 404
+    finally:
+        client.delete(f"/api/v1/linelist/{batch_id}", headers=headers)
+
