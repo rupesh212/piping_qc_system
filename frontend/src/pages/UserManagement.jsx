@@ -107,37 +107,39 @@ export default function UserManagement() {
   const [skip, setSkip] = useState(0);
   const [loading, setLoading] = useState(false);
 
-  const fetchUsers = useCallback(
-    (skipVal) => {
-      setLoading(true);
-      const params = new URLSearchParams();
-      params.set("skip", String(skipVal));
-      params.set("limit", String(LIMIT));
-
-      api
-        .get(`/users/?${params.toString()}`)
-        .then((res) => {
-          if (Array.isArray(res.data)) {
-            setUsers(res.data);
-            setTotal(res.data.length);
-          } else {
-            setUsers(res.data.items ?? res.data);
-            setTotal(res.data.total ?? res.data.length);
-          }
-        })
-        .catch((err) => {
-          showToast(err.response?.data?.detail || "Failed to load users", "error");
-        })
-        .finally(() => setLoading(false));
-    },
-    [showToast]
-  );
-
   useEffect(() => {
-    fetchUsers(skip);
-  }, [skip, fetchUsers]);
+    let active = true;
+    const params = new URLSearchParams();
+    params.set("skip", String(skip));
+    params.set("limit", String(LIMIT));
+
+    api
+      .get(`/users/?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        if (Array.isArray(res.data)) {
+          setUsers(res.data);
+          setTotal(res.data.length);
+        } else {
+          setUsers(res.data.items ?? res.data);
+          setTotal(res.data.total ?? res.data.length);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        showToast(err.response?.data?.detail || "Failed to load users", "error");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [skip, showToast]);
 
   const handlePageChange = useCallback((newSkip) => {
+    setLoading(true);
     setSkip(newSkip);
   }, []);
 

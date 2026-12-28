@@ -117,8 +117,34 @@ export default function ISODetail() {
   }, [id, showToast]);
 
   useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+    let active = true;
+    Promise.all([
+      api.get(`/iso/${id}`),
+      api.get(`/iso/${id}/results`),
+      api.get(`/iso/${id}/bom`).catch(() => ({ data: [] })),
+      api.get(`/iso/${id}/welds`).catch(() => ({ data: { total: 0, pending: 0, accepted: 0, rejected: 0, repair: 0, items: [] } })),
+      api.get(`/iso/${id}/revisions`).catch(() => ({ data: [] })),
+    ])
+      .then(([isoRes, resRes, bomRes, weldRes, revRes]) => {
+        if (!active) return;
+        setIso(isoRes.data);
+        setResults(resRes.data);
+        setBomItems(bomRes.data);
+        setWeldsData(weldRes.data);
+        setRevisions(revRes.data);
+        syncForm(isoRes.data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        showToast(err.response?.data?.detail || "Failed to load ISO details", "error");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, showToast]);
 
   // Poll OCR status while queued or processing
   useEffect(() => {

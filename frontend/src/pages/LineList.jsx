@@ -44,46 +44,42 @@ export default function LineList() {
     fetchBatches();
   }, [fetchBatches]);
 
-  const fetchEntries = useCallback(
-    (batchId, searchVal, statusVal, skipVal) => {
-      if (!batchId) return;
-      setTableLoading(true);
-      const params = new URLSearchParams();
-      if (searchVal) params.set("search", searchVal);
-      if (statusVal) params.set("status", statusVal);
-      params.set("skip", String(skipVal));
-      params.set("limit", String(LIMIT));
-
-      api
-        .get(`/linelist/${batchId}?${params.toString()}`)
-        .then((res) => {
-          setEntries(res.data.items);
-          setTotal(res.data.total ?? res.data.items?.length ?? 0);
-        })
-        .catch((err) => {
-          showToast(err.response?.data?.detail || "Failed to load entries", "error");
-        })
-        .finally(() => setTableLoading(false));
-    },
-    [showToast]
-  );
-
-  const loadBatch = useCallback(
-    (batchId) => {
-      setSelectedBatch(batchId);
-      setSearch("");
-      setStatusFilter("");
-      setSkip(0);
-      fetchEntries(batchId, "", "", 0);
-    },
-    [fetchEntries]
-  );
+  const loadBatch = useCallback((batchId) => {
+    setTableLoading(true);
+    setSelectedBatch(batchId);
+    setSearch("");
+    setStatusFilter("");
+    setSkip(0);
+  }, []);
 
   useEffect(() => {
-    if (selectedBatch) {
-      fetchEntries(selectedBatch, search, statusFilter, skip);
-    }
-  }, [search, statusFilter, skip, selectedBatch, fetchEntries]);
+    if (!selectedBatch) return undefined;
+    let active = true;
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (statusFilter) params.set("status", statusFilter);
+    params.set("skip", String(skip));
+    params.set("limit", String(LIMIT));
+
+    api
+      .get(`/linelist/${selectedBatch}?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setEntries(res.data.items);
+        setTotal(res.data.total ?? res.data.items?.length ?? 0);
+      })
+      .catch((err) => {
+        if (!active) return;
+        showToast(err.response?.data?.detail || "Failed to load entries", "error");
+      })
+      .finally(() => {
+        if (active) setTableLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [search, statusFilter, skip, selectedBatch, showToast]);
 
   const handleSearch = useCallback((val) => {
     setSearch(val);
