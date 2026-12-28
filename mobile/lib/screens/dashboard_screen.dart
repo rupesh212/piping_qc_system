@@ -68,6 +68,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         title: const Text('Dashboard'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.qr_code_scanner),
+            tooltip: 'Scan QR Tag',
+            onPressed: () => context.push('/qr-scan'),
+          ),
+          IconButton(
             icon: const Icon(Icons.list_alt),
             tooltip: 'ISO Drawings',
             onPressed: () => context.push('/iso'),

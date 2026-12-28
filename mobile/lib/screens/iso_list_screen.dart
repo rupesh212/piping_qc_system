@@ -185,6 +185,13 @@ class _IsoListScreenState extends State<IsoListScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('ISO Drawings'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.qr_code_scanner),
+            tooltip: 'Scan QR Tag',
+            onPressed: () => context.push('/qr-scan'),
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(64),
           child: Padding(
