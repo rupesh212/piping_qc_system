@@ -583,3 +583,63 @@ class TestVisionLLMOCRParser:
                     parser.extract(tmp.name)
                 assert "super-secret-xyz" not in str(exc_info.value)
 
+
+class TestPyJWTAndStorageWiring:
+    def test_pyjwt_roundtrip_expired_and_tampered(self):
+        from datetime import timedelta
+        from jwt.exceptions import PyJWTError
+        from app.core.security import create_access_token, decode_token
+
+        tok = create_access_token({"sub": "user-123"}, expires_delta=timedelta(minutes=5))
+        assert decode_token(tok)["sub"] == "user-123"
+
+        expired = create_access_token({"sub": "user-123"}, expires_delta=timedelta(seconds=-5))
+        with pytest.raises(PyJWTError):
+            decode_token(expired)
+
+        with pytest.raises(PyJWTError):
+            decode_token(tok + "tampered")
+
+    def test_file_utils_s3_uri_helpers_and_upload(self):
+        import io
+        from unittest.mock import MagicMock, patch
+        from fastapi import UploadFile
+        from starlette.datastructures import Headers
+        from app.config import settings
+        from app.utils import file_utils
+
+        assert file_utils._parse_s3_uri("/app/uploads/a.pdf") is None
+        assert file_utils._parse_s3_uri("s3://my-bucket/iso/a.pdf") == ("my-bucket", "iso/a.pdf")
+        with pytest.raises(ValueError, match="Malformed S3 URI"):
+            file_utils._parse_s3_uri("s3://missing-key")
+
+        fake_backend = MagicMock()
+        fake_backend.save_bytes.return_value = "s3://qc-bucket/iso/doc.pdf"
+        fake_backend.read_bytes.return_value = b"%PDF-1.4 fake"
+        fake_backend.exists.return_value = True
+
+        upload = UploadFile(
+            file=io.BytesIO(b"%PDF-1.4 fake"),
+            filename="doc.pdf",
+            headers=Headers({"content-type": "application/pdf"}),
+        )
+        orig_backend = settings.STORAGE_BACKEND
+        settings.STORAGE_BACKEND = "s3"
+        try:
+            with patch("app.services.storage.get_storage_backend", return_value=fake_backend):
+                stored = file_utils.save_upload_file(upload, "iso", use_storage_backend=True)
+            assert stored == "s3://qc-bucket/iso/doc.pdf"
+            fake_backend.save_bytes.assert_called_once()
+        finally:
+            settings.STORAGE_BACKEND = orig_backend
+
+        with patch("app.services.storage.S3StorageBackend", return_value=fake_backend):
+            assert file_utils.stored_file_exists("s3://qc-bucket/iso/doc.pdf") is True
+            assert file_utils.read_stored_bytes("s3://qc-bucket/iso/doc.pdf") == b"%PDF-1.4 fake"
+            with file_utils.local_file_context("s3://qc-bucket/iso/doc.pdf") as tmp_path:
+                assert tmp_path.endswith(".pdf")
+                assert open(tmp_path, "rb").read() == b"%PDF-1.4 fake"
+            file_utils.remove_file_safe("s3://qc-bucket/iso/doc.pdf")
+            fake_backend.delete.assert_called_once_with("iso/doc.pdf")
+
+

@@ -21,6 +21,10 @@ class StorageBackend(ABC):
     def delete(self, key: str) -> None:
         """Remove `key` if it exists."""
 
+    @abstractmethod
+    def exists(self, key: str) -> bool:
+        """Return True if `key` exists in storage."""
+
 
 class LocalStorageBackend(StorageBackend):
     name = "local"
@@ -49,6 +53,9 @@ class LocalStorageBackend(StorageBackend):
         if target.is_file():
             target.unlink()
 
+    def exists(self, key: str) -> bool:
+        return self._resolve_safe(key).is_file()
+
 
 class S3StorageBackend(StorageBackend):
     name = "s3"
@@ -75,6 +82,13 @@ class S3StorageBackend(StorageBackend):
 
     def delete(self, key: str) -> None:
         self._client().delete_object(Bucket=self.bucket, Key=key)
+
+    def exists(self, key: str) -> bool:
+        try:
+            self._client().head_object(Bucket=self.bucket, Key=key)
+            return True
+        except Exception:
+            return False
 
 
 def get_storage_backend(backend_name: Optional[str] = None) -> StorageBackend:
