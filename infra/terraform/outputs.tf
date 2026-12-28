@@ -32,3 +32,18 @@ output "ecs_cluster_arn" {
   description = "ECS Fargate cluster ARN"
   value       = aws_ecs_cluster.main.arn
 }
+
+output "ecs_execution_role_arn" {
+  description = "IAM execution role ARN for ECS tasks"
+  value       = aws_iam_role.ecs_execution.arn
+}
+
+output "ecs_task_role_arn" {
+  description = "IAM runtime role ARN for ECS tasks (S3 access)"
+  value       = aws_iam_role.ecs_task.arn
+}
+
+output "github_deploy_role_arn" {
+  description = "GitHub Actions OIDC deploy role ARN (null when github_repo is unset)"
+  value       = var.github_repo != "" ? aws_iam_role.github_deploy[0].arn : null
+}

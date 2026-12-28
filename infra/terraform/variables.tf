@@ -43,3 +43,15 @@ variable "vpc_security_group_ids" {
   description = "Security group IDs allowing port 5432 from application containers only"
   type        = list(string)
 }
+
+variable "github_repo" {
+  description = "Optional owner/repo slug (e.g. rupesh212/piping_qc_system) to create the GitHub OIDC deploy role"
+  type        = string
+  default     = ""
+}
+
+variable "create_github_oidc_provider" {
+  description = "Set false if your AWS account already has an OIDC provider for token.actions.githubusercontent.com"
+  type        = bool
+  default     = true
+}

@@ -1,0 +1,60 @@
+{
+  "family": "piping-qc-staging-backend",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/piping-qc-staging-ecs-exec",
+  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/piping-qc-staging-ecs-task",
+  "containerDefinitions": [
+    {
+      "name": "backend",
+      "image": "<ECR_BACKEND_REPO>:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8000,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        { "name": "ENVIRONMENT", "value": "production" },
+        { "name": "STORAGE_BACKEND", "value": "s3" },
+        { "name": "S3_BUCKET", "value": "piping-qc-staging-uploads" },
+        { "name": "S3_REGION", "value": "us-east-1" },
+        { "name": "OCR_PROVIDER", "value": "tesseract" },
+        { "name": "OCR_QUEUE_MODE", "value": "background" },
+        { "name": "LOG_LEVEL", "value": "INFO" }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:piping-qc-staging/app-config:DATABASE_URL::"
+        },
+        {
+          "name": "SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:piping-qc-staging/app-config:SECRET_KEY::"
+        },
+        {
+          "name": "METRICS_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:piping-qc-staging/app-config:METRICS_TOKEN::"
+        }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live')\" || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 30
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/piping-qc-staging-backend",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

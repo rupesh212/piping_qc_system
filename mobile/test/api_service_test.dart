@@ -117,5 +117,28 @@ void main() {
       expect(api.refreshToken, 'rt-2');
       expect(me['username'], 'qa_eng');
     });
+
+    test('createBomEntry posts JSON payload and updateWeld patches ndt_status', () async {
+      final client = MockClient((request) async {
+        if (request.method == 'POST' && request.url.path == '/api/v1/iso/iso-1/bom') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['component_type'], 'Flange');
+          return http.Response(jsonEncode({'id': 'b-1', 'component_type': 'Flange'}), 201);
+        }
+        if (request.method == 'PATCH' && request.url.path == '/api/v1/iso/iso-1/welds/w-1') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['ndt_status'], 'accepted');
+          return http.Response(jsonEncode({'id': 'w-1', 'ndt_status': 'accepted'}), 200);
+        }
+        return http.Response('unexpected', 400);
+      });
+
+      final api = ApiService(baseUrl: 'http://example.test', client: client)
+        ..setToken('jwt');
+      final bom = await api.createBomEntry('iso-1', {'component_type': 'Flange', 'quantity': 2});
+      expect(bom['id'], 'b-1');
+      final weld = await api.updateWeld('iso-1', 'w-1', {'ndt_status': 'accepted'});
+      expect(weld['ndt_status'], 'accepted');
+    });
   });
 }
