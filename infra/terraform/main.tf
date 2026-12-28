@@ -14,7 +14,9 @@ provider "aws" {
 }
 
 locals {
-  name_prefix = "${var.project_name}-${var.environment}"
+  name_prefix             = "${var.project_name}-${var.environment}"
+  effective_db_subnet_ids = var.enable_network_and_ecs_services ? aws_subnet.private[*].id : var.subnet_ids
+  effective_db_sg_ids     = var.enable_network_and_ecs_services ? [aws_security_group.rds[0].id] : var.vpc_security_group_ids
 }
 
 # Private, encrypted object storage bucket replacing local Docker uploads_data volume
@@ -49,25 +51,39 @@ resource "aws_s3_bucket_versioning" "uploads" {
 # Managed PostgreSQL 15 database
 resource "aws_db_subnet_group" "postgres" {
   name       = "${local.name_prefix}-db-subnets"
-  subnet_ids = var.subnet_ids
+  subnet_ids = local.effective_db_subnet_ids
+
+  lifecycle {
+    precondition {
+      condition     = var.enable_network_and_ecs_services || length(var.subnet_ids) >= 2
+      error_message = "Provide at least 2 subnet_ids or set enable_network_and_ecs_services = true."
+    }
+  }
 }
 
 resource "aws_db_instance" "postgres" {
-  identifier             = "${local.name_prefix}-db"
-  engine                 = "postgres"
-  engine_version         = "15"
-  instance_class         = var.db_instance_class
-  allocated_storage      = 20
-  storage_encrypted      = true
-  db_name                = "piping_qc"
-  username               = var.db_username
-  password               = var.db_password
-  db_subnet_group_name   = aws_db_subnet_group.postgres.name
-  vpc_security_group_ids = var.vpc_security_group_ids
-  publicly_accessible    = false
+  identifier              = "${local.name_prefix}-db"
+  engine                  = "postgres"
+  engine_version          = "15"
+  instance_class          = var.db_instance_class
+  allocated_storage       = 20
+  storage_encrypted       = true
+  db_name                 = "piping_qc"
+  username                = var.db_username
+  password                = var.db_password
+  db_subnet_group_name    = aws_db_subnet_group.postgres.name
+  vpc_security_group_ids  = local.effective_db_sg_ids
+  publicly_accessible     = false
   backup_retention_period = 7
-  skip_final_snapshot    = var.environment != "production"
-  deletion_protection    = var.environment == "production"
+  skip_final_snapshot     = var.environment != "production"
+  deletion_protection     = var.environment == "production"
+
+  lifecycle {
+    precondition {
+      condition     = var.enable_network_and_ecs_services || length(var.vpc_security_group_ids) >= 1
+      error_message = "Provide vpc_security_group_ids or set enable_network_and_ecs_services = true."
+    }
+  }
 }
 
 # Application secrets placeholder (populate SECRET_KEY and optional VISION_OCR_API_KEY out-of-band)

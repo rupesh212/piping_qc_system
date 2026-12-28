@@ -7,9 +7,13 @@ Terraform starter configuration for deploying **Piping QA/QC System** on AWS wit
 - Private, scan-on-push **ECR repositories** (`backend_ecr_repository_url`, `frontend_ecr_repository_url`) keeping the last 10 images.
 - **ECS Fargate cluster** (`ecs_cluster_name`) with Container Insights and 30-day CloudWatch log groups.
 - **IAM & Optional GitHub OIDC (`iam.tf`)**: ECS execution role (`ecs_execution_role_arn`), scoped S3 task role (`ecs_task_role_arn`), and optional GitHub Actions OIDC deploy role (`github_deploy_role_arn`, enabled when `var.github_repo` is set).
+- **Opt-In Network & ALB (`network.tf`)**: Enabled via `enable_network_and_ecs_services=true`. Provisions a VPC with 2 public + 2 private subnets, NAT gateway (`single_nat_gateway` toggle), least-privilege security groups (ALB → ECS → RDS), Application Load Balancer with path routing (`/api/*`, `/health`, `/live`, `/ready`, `/metrics` → backend, `/` → frontend), and optional TLS/HTTP→HTTPS redirect (`acm_certificate_arn`).
+- **Opt-In ECS Fargate Services (`ecs.tf`)**: Enabled via `enable_network_and_ecs_services=true`. Creates backend and frontend task definitions + services with deployment circuit breaker rollback and `ignore_changes = [task_definition, desired_count]` so CD rollouts stay drift-free.
 - **Task Definition Templates (`../ecs/`)**: Ready-to-customize `backend-task-def.json` and `frontend-task-def.json` matching `.github/workflows/cd.yml`.
 
 ## Provisioning with Terraform
+
+### Option A: Existing VPC / Subnets (default)
 ```bash
 cd infra/terraform
 terraform init
@@ -19,7 +23,18 @@ terraform plan \
   -var='vpc_security_group_ids=["sg-ccc"]' \
   -var="github_repo=rupesh212/piping_qc_system"
 ```
-Supply `TF_VAR_db_password` via environment variable or CI secret store (never commit secrets).
+
+### Option B: Full-Stack Managed VPC + ALB + ECS Services (opt-in)
+```bash
+cd infra/terraform
+terraform init
+terraform plan \
+  -var="environment=staging" \
+  -var="enable_network_and_ecs_services=true" \
+  -var="single_nat_gateway=true" \
+  -var="github_repo=rupesh212/piping_qc_system"
+```
+Set `single_nat_gateway=false` and supply `acm_certificate_arn` for multi-AZ HA and HTTPS in production. Supply `TF_VAR_db_password` via environment variable or CI secret store (never commit secrets).
 
 ## Automated CD Configuration (`.github/workflows/cd.yml`)
 Configure the following in each GitHub Environment (`staging` / `production`). If `AWS_DEPLOY_ROLE_ARN` or `ECS_CLUSTER` is omitted, the deploy job safely skips after pushing images to GHCR.
