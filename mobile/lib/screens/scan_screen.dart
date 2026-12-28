@@ -88,11 +88,11 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _pickPdf() async {
     try {
-      final result = await FilePicker.pickFiles(
+      final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
       );
-      final path = result?.files.single.path;
+      final path = files.isNotEmpty ? files.first.path : null;
       if (path != null) {
         _pollTimer?.cancel();
         setState(() {
