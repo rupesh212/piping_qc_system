@@ -19,7 +19,7 @@ test("login, navigate core QC views, and logout", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /Line List/i })).toBeVisible();
 
   await page.goto("/pms");
-  await expect(page.getByRole("heading", { name: /PMS/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^PMS Validation$/i })).toBeVisible();
 
   const logoutBtn = page.getByRole("button", { name: /^logout$/i });
   if (await logoutBtn.isVisible()) {

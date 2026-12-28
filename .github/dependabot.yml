@@ -12,33 +12,6 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
-    ignore:
-      # @vitejs/plugin-react >=5 requires Vite >=6 (6.x requires Vite 8); keep on 4.x with Vite 5.
-      - dependency-name: "@vitejs/plugin-react"
-        update-types: ["version-update:semver-major"]
-      # Keep Vite 5 and Vitest 2 aligned until a coordinated Vite/plugin-react/Vitest upgrade.
-      - dependency-name: "vite"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "vitest"
-        update-types: ["version-update:semver-major"]
-      # Keep React 18 packages aligned until a coordinated React 19 upgrade PR (avoids peer ERESOLVE).
-      - dependency-name: "react"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-dom"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@types/react"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@types/react-dom"
-        update-types: ["version-update:semver-major"]
-      # Tailwind CSS v4 removes the built-in PostCSS plugin (requires @tailwindcss/postcss and CSS @theme migration).
-      - dependency-name: "tailwindcss"
-        update-types: ["version-update:semver-major"]
-      # @testing-library/jest-dom 8.x requires Vitest 5 and Node >=22; keep on 6.x with Vitest 2 / Node 20.
-      - dependency-name: "@testing-library/jest-dom"
-        update-types: ["version-update:semver-major"]
-      # jsdom 31.x crashes Vitest on Node 20 (undici decompress interceptor); keep on 25.x with Vitest 2 / Node 20.
-      - dependency-name: "jsdom"
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
