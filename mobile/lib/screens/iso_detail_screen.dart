@@ -31,6 +31,7 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
   Map<String, dynamic>? _iso;
   Map<String, dynamic>? _results;
   Map<String, dynamic>? _welds;
+  List<Map<String, dynamic>> _bomItems = [];
   int _bomCount = 0;
   bool _loading = true;
   bool _saving = false;
@@ -89,13 +90,13 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
       final results = await api.getISOResults(widget.isoId);
       await _offlineCache.saveIsoDetail(widget.isoId, iso);
       Map<String, dynamic>? welds;
-      int bomCount = 0;
+      List<Map<String, dynamic>> bomItems = [];
       try {
         welds = await api.getISOWelds(widget.isoId);
       } catch (_) {}
       try {
         final bom = await api.getISOBom(widget.isoId);
-        bomCount = bom.length;
+        bomItems = bom.cast<Map<String, dynamic>>();
       } catch (_) {}
 
       if (mounted) {
@@ -104,7 +105,8 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
           _iso = iso;
           _results = results;
           _welds = welds;
-          _bomCount = bomCount;
+          _bomItems = bomItems;
+          _bomCount = bomItems.length;
           _lineCtrl.text = iso['line_number']?.toString() ?? '';
           _sizeCtrl.text = iso['pipe_size']?.toString() ?? '';
           _specCtrl.text = iso['spec']?.toString() ?? '';
@@ -345,6 +347,10 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    _buildBomCard(context),
+                    const SizedBox(height: 16),
+                    _buildWeldsCard(context),
+                    const SizedBox(height: 16),
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -384,6 +390,288 @@ class _IsoDetailScreenState extends State<IsoDetailScreen> {
                     ),
                   ],
                 ),
+    );
+  }
+
+  bool get _canEdit {
+    final role = context.read<AuthProvider>().user?['role']?.toString();
+    return role == 'admin' || role == 'qa';
+  }
+
+  Future<void> _showAddBomDialog() async {
+    final compCtrl = TextEditingController();
+    final sizeCtrl = TextEditingController(text: _iso?['pipe_size']?.toString() ?? '');
+    final specCtrl = TextEditingController(text: _iso?['spec']?.toString() ?? '');
+    final qtyCtrl = TextEditingController(text: '1');
+    final added = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add BOM Item'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: compCtrl, decoration: const InputDecoration(labelText: 'Component Type*')),
+            const SizedBox(height: 8),
+            TextField(controller: sizeCtrl, decoration: const InputDecoration(labelText: 'Pipe Size')),
+            const SizedBox(height: 8),
+            TextField(controller: specCtrl, decoration: const InputDecoration(labelText: 'Spec')),
+            const SizedBox(height: 8),
+            TextField(
+              controller: qtyCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Quantity'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (added == true && compCtrl.text.trim().isNotEmpty && mounted) {
+      final api = context.read<AuthProvider>().apiService;
+      try {
+        await api.createBomEntry(widget.isoId, {
+          'component_type': compCtrl.text.trim(),
+          if (sizeCtrl.text.trim().isNotEmpty) 'pipe_size': sizeCtrl.text.trim(),
+          if (specCtrl.text.trim().isNotEmpty) 'spec': specCtrl.text.trim().toUpperCase(),
+          'quantity': int.tryParse(qtyCtrl.text.trim()) ?? 1,
+        });
+        await _load();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to add BOM item: $e')));
+        }
+      }
+    }
+    compCtrl.dispose();
+    sizeCtrl.dispose();
+    specCtrl.dispose();
+    qtyCtrl.dispose();
+  }
+
+  Future<void> _validateBomEntries() async {
+    final api = context.read<AuthProvider>().apiService;
+    try {
+      final res = await api.validateBom(widget.isoId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'BOM validated — valid: ${res['valid'] ?? 0}, mismatch: ${res['mismatch'] ?? 0}',
+            ),
+          ),
+        );
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('BOM validation failed: $e')));
+      }
+    }
+  }
+
+  Future<void> _showAddWeldDialog() async {
+    final numCtrl = TextEditingController();
+    final typeCtrl = TextEditingController(text: 'BW');
+    final stampCtrl = TextEditingController();
+    final ndtCtrl = TextEditingController(text: 'RT');
+    final added = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Weld Record'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: numCtrl, decoration: const InputDecoration(labelText: 'Weld Number*')),
+            const SizedBox(height: 8),
+            TextField(controller: typeCtrl, decoration: const InputDecoration(labelText: 'Weld Type (BW/SW)')),
+            const SizedBox(height: 8),
+            TextField(controller: stampCtrl, decoration: const InputDecoration(labelText: 'Welder Stamp')),
+            const SizedBox(height: 8),
+            TextField(controller: ndtCtrl, decoration: const InputDecoration(labelText: 'NDT Method (RT/UT/PT)')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (added == true && numCtrl.text.trim().isNotEmpty && mounted) {
+      final api = context.read<AuthProvider>().apiService;
+      try {
+        await api.createWeld(widget.isoId, {
+          'weld_number': numCtrl.text.trim(),
+          if (typeCtrl.text.trim().isNotEmpty) 'weld_type': typeCtrl.text.trim(),
+          if (stampCtrl.text.trim().isNotEmpty) 'welder_stamp': stampCtrl.text.trim(),
+          if (ndtCtrl.text.trim().isNotEmpty) 'ndt_method': ndtCtrl.text.trim(),
+        });
+        await _load();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to add weld: $e')));
+        }
+      }
+    }
+    numCtrl.dispose();
+    typeCtrl.dispose();
+    stampCtrl.dispose();
+    ndtCtrl.dispose();
+  }
+
+  Widget _buildBomCard(BuildContext context) {
+    final canEdit = _canEdit;
+    return Card(
+      child: ExpansionTile(
+        title: Text('Bill of Materials (${_bomItems.length})',
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          if (canEdit)
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _showAddBomDialog,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Add Item'),
+                ),
+                if (_bomItems.isNotEmpty)
+                  ElevatedButton.icon(
+                    onPressed: _validateBomEntries,
+                    icon: const Icon(Icons.verified_outlined, size: 16),
+                    label: const Text('Validate vs PMS'),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          if (_bomItems.isEmpty)
+            const Text('No BOM items recorded.')
+          else
+            ..._bomItems.map((item) {
+              final id = item['id']?.toString();
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('${item['component_type'] ?? 'Item'} × ${item['quantity'] ?? 1}'),
+                subtitle: Text('${item['pipe_size'] ?? '-'} • ${item['spec'] ?? '-'}'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StatusBadge(status: item['validation_status']?.toString() ?? 'pending'),
+                    if (canEdit && id != null)
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        onPressed: () async {
+                          final api = context.read<AuthProvider>().apiService;
+                          try {
+                            await api.deleteBomEntry(widget.isoId, id);
+                            await _load();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Delete failed: $e')),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeldsCard(BuildContext context) {
+    final canEdit = _canEdit;
+    final items = (_welds?['items'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    return Card(
+      child: ExpansionTile(
+        title: Text('Welds & NDT (${items.length})',
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          if (canEdit)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _showAddWeldDialog,
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('Add Weld'),
+              ),
+            ),
+          const SizedBox(height: 8),
+          if (items.isEmpty)
+            const Text('No weld records logged.')
+          else
+            ...items.map((w) {
+              final wid = w['id']?.toString();
+              final status = w['ndt_status']?.toString() ?? 'pending';
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('${w['weld_number'] ?? '-'} (${w['weld_type'] ?? 'BW'})'),
+                subtitle: Text('Welder: ${w['welder_stamp'] ?? '-'} • NDT: ${w['ndt_method'] ?? '-'}'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canEdit && wid != null)
+                      DropdownButton<String>(
+                        value: ['pending', 'accepted', 'rejected', 'repair'].contains(status)
+                            ? status
+                            : 'pending',
+                        underline: const SizedBox.shrink(),
+                        items: const [
+                          DropdownMenuItem(value: 'pending', child: Text('pending')),
+                          DropdownMenuItem(value: 'accepted', child: Text('accepted')),
+                          DropdownMenuItem(value: 'rejected', child: Text('rejected')),
+                          DropdownMenuItem(value: 'repair', child: Text('repair')),
+                        ],
+                        onChanged: (next) async {
+                          if (next == null || next == status) return;
+                          final api = context.read<AuthProvider>().apiService;
+                          try {
+                            await api.updateWeld(widget.isoId, wid, {'ndt_status': next});
+                            await _load();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('NDT update failed: $e')),
+                              );
+                            }
+                          }
+                        },
+                      )
+                    else
+                      StatusBadge(status: status),
+                    if (canEdit && wid != null)
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        onPressed: () async {
+                          final api = context.read<AuthProvider>().apiService;
+                          try {
+                            await api.deleteWeld(widget.isoId, wid);
+                            await _load();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Delete failed: $e')),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 }

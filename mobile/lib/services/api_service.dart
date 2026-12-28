@@ -289,6 +289,80 @@ class ApiService {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  /// Create a BOM entry linked to an ISO drawing.
+  Future<Map<String, dynamic>> createBomEntry(
+    String isoId,
+    Map<String, dynamic> payload,
+  ) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId/bom');
+    final response = await _sendWithRefresh(
+      () => _client
+          .post(uri, headers: _headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 30)),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Delete a BOM entry from an ISO drawing.
+  Future<void> deleteBomEntry(String isoId, String entryId) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId/bom/$entryId');
+    await _sendWithRefresh(
+      () => _client
+          .delete(uri, headers: _headers)
+          .timeout(const Duration(seconds: 30)),
+    );
+  }
+
+  /// Validate BOM entries against PMS rules.
+  Future<Map<String, dynamic>> validateBom(String isoId) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId/bom/validate');
+    final response = await _sendWithRefresh(
+      () => _client
+          .post(uri, headers: _headers)
+          .timeout(const Duration(seconds: 30)),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Create a weld & NDT record for an ISO drawing.
+  Future<Map<String, dynamic>> createWeld(
+    String isoId,
+    Map<String, dynamic> payload,
+  ) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId/welds');
+    final response = await _sendWithRefresh(
+      () => _client
+          .post(uri, headers: _headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 30)),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Update a weld record (e.g. NDT status, welder stamp).
+  Future<Map<String, dynamic>> updateWeld(
+    String isoId,
+    String weldId,
+    Map<String, dynamic> payload,
+  ) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId/welds/$weldId');
+    final response = await _sendWithRefresh(
+      () => _client
+          .patch(uri, headers: _headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 30)),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// Delete a weld record from an ISO drawing.
+  Future<void> deleteWeld(String isoId, String weldId) async {
+    final uri = Uri.parse('$baseUrl/api/v1/iso/$isoId/welds/$weldId');
+    await _sendWithRefresh(
+      () => _client
+          .delete(uri, headers: _headers)
+          .timeout(const Duration(seconds: 30)),
+    );
+  }
+
   /// Manually update extracted ISO fields.
   Future<Map<String, dynamic>> updateISO(
     String isoId,
