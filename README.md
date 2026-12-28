@@ -171,6 +171,12 @@ flutter analyze
 flutter test
 ```
 
+### Testing Directly from GitHub
+- **Manual CI runs:** Open the **Actions** tab → select **Integration CI**, **Backend CI**, **Frontend CI**, or **Mobile CI** → click **Run workflow**.
+- **Playwright HTML report:** Download the `playwright-report` artifact from any **Integration CI** run (retained 7 days, includes failure screenshots/traces).
+- **Android APK:** Download the `debug-apk` artifact from any green **Mobile CI** run to install on an Android device or emulator.
+- **Interactive web UI (Codespaces):** Click **Code → Codespaces → Create codespace on main**. The [`.devcontainer/`](.devcontainer/devcontainer.json) bootstrap automatically starts Docker Compose, runs migrations, seeds `admin` / `admin123`, and forwards ports `3000` (Web App) and `8000` (Swagger `/docs`).
+
 ## Operations, CI/CD & Infrastructure
 
 - **Database Backups:** `scripts/backup.sh` performs timestamped `pg_dump` backups with retention cleanup.
