@@ -55,7 +55,10 @@ def process_iso_ocr_job(iso_id: UUID, user_id: UUID | None = None, db=None) -> b
         for attempt in range(1, max_attempts + 1):
             iso.ocr_attempts = (iso.ocr_attempts or 0) + 1
             try:
-                result = parser.extract(iso.file_path)
+                from app.utils.file_utils import local_file_context
+
+                with local_file_context(iso.file_path) as local_path:
+                    result = parser.extract(local_path)
                 fields = result.fields or {}
                 iso.raw_ocr_text = result.raw_text
                 iso.line_number = fields.get("line_number")

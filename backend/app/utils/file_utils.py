@@ -1,6 +1,9 @@
+import contextlib
 import os
 import shutil
+import tempfile
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -61,26 +64,120 @@ def sanitize_filename(filename: str | None, max_length: int = 200) -> str:
     return cleaned
 
 
+def _parse_s3_uri(file_path: str) -> tuple[str, str] | None:
+    """Return (bucket, key) for an s3://bucket/key URI, else None."""
+    if not file_path.startswith("s3://"):
+        return None
+    rest = file_path[5:]
+    bucket, sep, key = rest.partition("/")
+    if not sep or not bucket or not key:
+        raise ValueError(f"Malformed S3 URI: {file_path}")
+    return bucket, key
+
+
 def remove_file_safe(file_path: str | None) -> None:
-    """Best-effort removal of an uploaded file on disk."""
+    """Best-effort removal of an uploaded file on local disk or S3."""
     if not file_path:
         return
     try:
+        s3_parts = _parse_s3_uri(file_path)
+        if s3_parts is not None:
+            bucket, key = s3_parts
+            from app.services.storage import S3StorageBackend
+
+            S3StorageBackend(bucket=bucket).delete(key)
+            return
         path = Path(file_path)
         if path.is_file():
             path.unlink()
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 
-def save_upload_file(upload_file: UploadFile, subfolder: str) -> str:
-    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-    dest_dir = Path(settings.UPLOAD_DIR) / subfolder
-    dest_dir.mkdir(parents=True, exist_ok=True)
+def stored_file_exists(file_path: str | None) -> bool:
+    """Check whether a stored local file or s3:// object exists."""
+    if not file_path:
+        return False
+    s3_parts = _parse_s3_uri(file_path)
+    if s3_parts is not None:
+        bucket, key = s3_parts
+        from app.services.storage import S3StorageBackend
 
+        return S3StorageBackend(bucket=bucket).exists(key)
+    return Path(file_path).is_file()
+
+
+def read_stored_bytes(file_path: str) -> bytes:
+    """Read raw bytes from an s3:// URI or a local path inside UPLOAD_DIR."""
+    s3_parts = _parse_s3_uri(file_path)
+    if s3_parts is not None:
+        bucket, key = s3_parts
+        from app.services.storage import S3StorageBackend
+
+        return S3StorageBackend(bucket=bucket).read_bytes(key)
+    upload_root = Path(settings.UPLOAD_DIR).resolve()
+    resolved = Path(file_path).resolve()
+    if not resolved.is_relative_to(upload_root) or not resolved.is_file():
+        raise FileNotFoundError("Drawing file not available")
+    return resolved.read_bytes()
+
+
+@contextlib.contextmanager
+def local_file_context(file_path: str) -> Iterator[str]:
+    """
+    Yield a local filesystem path for OCR/parsing tools.
+    Downloads s3:// objects to a temporary file and removes it on exit.
+    """
+    s3_parts = _parse_s3_uri(file_path)
+    if s3_parts is None:
+        yield file_path
+        return
+    bucket, key = s3_parts
+    from app.services.storage import S3StorageBackend
+
+    suffix = Path(key).suffix.lower() or ".bin"
+    data = S3StorageBackend(bucket=bucket).read_bytes(key)
+    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+    try:
+        tmp.write(data)
+        tmp.close()
+        yield tmp.name
+    finally:
+        remove_file_safe(tmp.name)
+
+
+def save_upload_file(
+    upload_file: UploadFile,
+    subfolder: str,
+    use_storage_backend: bool = False,
+) -> str:
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     safe_name = sanitize_filename(upload_file.filename)
     ext = Path(safe_name).suffix.lower()
     unique_name = f"{uuid.uuid4()}{ext}"
+
+    if use_storage_backend and (settings.STORAGE_BACKEND or "local").strip().lower() == "s3":
+        from app.services.storage import get_storage_backend
+
+        chunks: list[bytes] = []
+        size = 0
+        for chunk in iter(lambda: upload_file.file.read(1024 * 1024), b""):
+            size += len(chunk)
+            if size > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File too large. Max {settings.MAX_UPLOAD_SIZE_MB} MB.",
+                )
+            chunks.append(chunk)
+        storage_key = f"{subfolder.strip('/')}/{unique_name}"
+        return get_storage_backend("s3").save_bytes(
+            storage_key,
+            b"".join(chunks),
+            content_type=upload_file.content_type,
+        )
+
+    dest_dir = Path(settings.UPLOAD_DIR) / subfolder
+    dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / unique_name
 
     size = 0

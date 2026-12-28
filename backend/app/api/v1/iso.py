@@ -4,7 +4,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
@@ -31,9 +31,11 @@ from app.services.audit_service import log_action
 from app.utils.file_utils import (
     ALLOWED_IMAGE_TYPES,
     ALLOWED_PDF_TYPES,
+    read_stored_bytes,
     remove_file_safe,
     sanitize_filename,
     save_upload_file,
+    stored_file_exists,
     validate_file_type,
 )
 
@@ -133,7 +135,7 @@ def upload_iso(
         if not prev:
             raise HTTPException(status_code=404, detail="Superseded ISO drawing not found")
 
-    file_path = save_upload_file(file, "iso")
+    file_path = save_upload_file(file, "iso", use_storage_backend=True)
     safe_name = sanitize_filename(file.filename)
     use_async = (settings.OCR_QUEUE_MODE.lower() != "sync") and (not sync)
 
@@ -459,8 +461,8 @@ def reprocess_iso(
     iso = db.query(ISODrawing).filter(ISODrawing.id == iso_id).first()
     if not iso:
         raise HTTPException(status_code=404, detail="ISO not found")
-    if not Path(iso.file_path).is_file():
-        raise HTTPException(status_code=404, detail="Source drawing file not found on disk")
+    if not stored_file_exists(iso.file_path):
+        raise HTTPException(status_code=404, detail="Source drawing file not found")
 
     use_async = (settings.OCR_QUEUE_MODE.lower() != "sync") and (not sync)
     if use_async:
@@ -495,12 +497,29 @@ def download_iso_file(
     if not iso:
         raise HTTPException(status_code=404, detail="ISO not found")
 
+    safe_name = sanitize_filename(iso.file_name)
+    if iso.file_path.startswith("s3://"):
+        import mimetypes
+
+        try:
+            data = read_stored_bytes(iso.file_path)
+        except Exception:
+            raise HTTPException(status_code=404, detail="Drawing file not available")
+        media_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+        return Response(
+            content=data,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     upload_root = Path(settings.UPLOAD_DIR).resolve()
     file_path = Path(iso.file_path).resolve()
     if not file_path.is_relative_to(upload_root) or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Drawing file not available")
 
-    safe_name = sanitize_filename(iso.file_name)
     return FileResponse(
         path=str(file_path),
         filename=safe_name,
