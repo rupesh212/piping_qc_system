@@ -19,7 +19,7 @@ An enterprise-grade system for automating piping isometric (ISO) QA/QC validatio
 
 | Layer | Technology |
 |---|---|
-| Backend | FastAPI, SQLAlchemy 2.0, Alembic (`0001`–`0005`), PostgreSQL 15 |
+| Backend | FastAPI, SQLAlchemy 2.1 (`psycopg` v3), Alembic (`0001`–`0005`), PostgreSQL 15 |
 | OCR & Media | `pytesseract`, `pdf2image`, `Pillow`, `qrcode` |
 | Documents & Reports | `pandas`, `openpyxl`, `xlrd`, `reportlab` (PDF dossier) |
 | Auth & Security | `PyJWT` (HS256 JWT), `bcrypt`, refresh-token rotation, sliding-window rate limiter |

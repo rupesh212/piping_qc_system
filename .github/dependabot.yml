@@ -4,10 +4,6 @@ updates:
     directory: "/backend"
     schedule:
       interval: "weekly"
-    ignore:
-      # SQLAlchemy 2.1 defaults bare postgresql:// URLs to psycopg v3; keep on 2.0.x with psycopg2-binary.
-      - dependency-name: "sqlalchemy"
-        versions: [">=2.1.0"]
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
