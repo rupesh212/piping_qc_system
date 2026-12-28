@@ -2,7 +2,7 @@
 # Install with: pip install -r requirements-optional.txt
 
 # Multi-worker sliding-window rate limiting (REDIS_URL)
-redis>=5.0.0
+redis>=8.2.1
 
 # S3 object storage backend (STORAGE_BACKEND=s3, S3_BUCKET, S3_REGION)
 boto3>=1.35.0
