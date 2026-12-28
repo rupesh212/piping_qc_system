@@ -24,7 +24,7 @@ export default [
       "react-hooks": reactHooks,
     },
     settings: {
-      react: { version: "18.2" },
+      react: { version: "19" },
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
