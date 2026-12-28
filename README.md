@@ -11,8 +11,8 @@ An enterprise-grade system for automating piping isometric (ISO) QA/QC validatio
 - **Dashboards, Anomaly Detection & Reports**: KPI summary, error feed, per-line status, heuristic anomaly risk scoring, CSV/XLSX filtered exports, multi-sheet Excel dossier, and ReportLab **PDF QA/QC dossier** (`format=pdf`).
 - **Security & Observability**: JWT access tokens + rotating refresh tokens with revocation (`/auth/refresh`, `/auth/logout`), RBAC (`admin` / `qa` / `site`), audit logging, sliding-window login rate limiter (in-memory or Redis-backed), `X-Request-ID` tracing, structured JSON logs, `/health`, `/live`, `/ready`, Prometheus `/metrics` (optional Bearer token), and optional `SENTRY_DSN` hook.
 - **Multi-Client Ecosystem**:
-  - **Web App (`frontend/`)**: React 18, Vite 5, Tailwind CSS 3, Recharts, route-level code splitting (`React.lazy`), automatic 401 refresh rotation, accessible mobile drawer, ESLint 9, and Vitest.
-  - **Mobile App (`mobile/`)**: Flutter companion with refresh-token rotation, logout revocation, async OCR status polling, offline ISO list/detail cache, pending-edit write queue & replay, and conditional Android release signing (`key.properties`).
+  - **Web App (`frontend/`)**: React 19, Vite 8, Tailwind CSS 4, Recharts, route-level code splitting (`React.lazy`), automatic 401 refresh rotation, accessible mobile drawer, ESLint 9, and Vitest 5.
+  - **Mobile App (`mobile/`)**: Flutter companion with refresh-token rotation, logout revocation, PDF (`file_picker`) + image upload with async OCR polling, QR camera scanner (`mobile_scanner`), BOM & Weld/NDT CRUD + PMS validation, offline ISO list/detail cache, pending-edit write queue & replay, and conditional Android release signing (`key.properties`).
   - **Navisworks Plugin (`navisworks_plugin/`)**: C# `.NET Framework 4.8` plugin for Autodesk Navisworks Manage 2024 with automatic 401 token refresh and 3D model status sync (`ModelSyncService.cs`).
 
 ## Tech Stack
@@ -22,11 +22,11 @@ An enterprise-grade system for automating piping isometric (ISO) QA/QC validatio
 | Backend | FastAPI, SQLAlchemy 2.0, Alembic (`0001`–`0005`), PostgreSQL 15 |
 | OCR & Media | `pytesseract`, `pdf2image`, `Pillow`, `qrcode` |
 | Documents & Reports | `pandas`, `openpyxl`, `xlrd`, `reportlab` (PDF dossier) |
-| Auth & Security | `python-jose` (HS256 JWT), `bcrypt`, refresh-token rotation, sliding-window rate limiter |
-| Storage & Optional Infra | Local disk or lazy-loaded S3 (`STORAGE_BACKEND=local\|s3`), optional Redis limiter (`REDIS_URL`), optional Sentry (`SENTRY_DSN`) |
-| Frontend | React 18, React Router, Axios, Vite 5, Tailwind CSS 3, Recharts, ESLint 9, Vitest |
-| Mobile | Flutter (Dart) with `http`, `provider`, `shared_preferences` |
-| E2E & CI/CD | Playwright (`chromium` + `mobile-chrome`), GitHub Actions (backend/frontend/mobile/integration/CD), AWS Terraform (S3/RDS/ECR/ECS) |
+| Auth & Security | `PyJWT` (HS256 JWT), `bcrypt`, refresh-token rotation, sliding-window rate limiter |
+| Storage & Optional Infra | Local disk or lazy-loaded S3 (`STORAGE_BACKEND=local\|s3`), optional Redis limiter (`REDIS_URL`), optional Sentry (`SENTRY_DSN`) — see `backend/requirements-optional.txt` |
+| Frontend | React 19, React Router, Axios, Vite 8, Tailwind CSS 4, Recharts, ESLint 9, Vitest 5 (`Node 22` CI) |
+| Mobile | Flutter (Dart) with `http`, `provider`, `shared_preferences`, `file_picker`, `mobile_scanner` |
+| E2E & CI/CD | Playwright (`chromium` + `mobile-chrome`), GitHub Actions (backend/frontend/mobile/integration/CD), AWS Terraform (S3/RDS/ECR/ECS/IAM) + `infra/ecs/` templates |
 | Infrastructure | Docker + `docker-compose.yml` (`dev` / `prod` overlays), Nginx reverse proxy |
 
 ## Quick Start (Docker Compose)
@@ -186,18 +186,20 @@ flutter test
 
 ```text
 piping_qc_system/
-├── backend/                  # FastAPI app, Alembic (0001-0005), pytest suite
+├── backend/                  # FastAPI app, Alembic (0001-0005), pytest suite, requirements-optional.txt
 │   ├── app/api/v1/           # auth, users, iso, engineering, line_list, pms, dashboard, reports, audit_logs
 │   ├── app/core/             # security, deps, logging, metrics, rate_limit, time
 │   ├── app/models/           # SQLAlchemy ORM models
 │   ├── app/schemas/          # Pydantic v2 schemas
 │   ├── app/services/         # ocr_service, ocr_parsers, ocr_worker, rule_engine, excel_service, pdf_service, qr_service, storage, ai_service, audit_service
 │   └── tests/                # test_unit.py, test_api.py
-├── frontend/                 # React 18 + Vite + Tailwind + ESLint + Vitest
-├── mobile/                   # Flutter app + offline cache/sync + RELEASE_CHECKLIST.md
+├── frontend/                 # React 19 + Vite 8 + Tailwind v4 + ESLint 9 + Vitest 5
+├── mobile/                   # Flutter app (PDF/QR/BOM/Welds + offline sync) + RELEASE_CHECKLIST.md
 ├── navisworks_plugin/        # Autodesk Navisworks Manage 2024 C# plugin
 ├── e2e/                      # Playwright smoke tests
-├── infra/terraform/          # AWS Terraform (S3, RDS, Secrets Manager, ECR, ECS)
+├── infra/
+│   ├── ecs/                  # Fargate task-definition templates (backend/frontend)
+│   └── terraform/            # AWS Terraform (S3, RDS, Secrets Manager, ECR, ECS, IAM/OIDC)
 ├── scripts/backup.sh         # PostgreSQL backup utility
 ├── docker-compose.yml        # Base stack (+ .dev.yml and .prod.yml overlays)
 └── .github/workflows/        # CI/CD workflows
