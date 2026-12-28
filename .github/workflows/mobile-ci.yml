@@ -11,6 +11,7 @@ on:
     paths:
       - "mobile/**"
       - ".github/workflows/mobile-ci.yml"
+  workflow_dispatch:
 
 jobs:
   flutter-analyze-and-build:
