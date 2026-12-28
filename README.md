@@ -4,7 +4,7 @@ An enterprise-grade system for automating piping isometric (ISO) QA/QC validatio
 
 ## Key Capabilities
 
-- **Async ISO Drawing Ingestion & OCR**: Upload PDF/image isometric drawings (`queued` → `processing` → `processed` / `error`) with Pillow preprocessing, title-block cropping, bounded retries, per-field confidence scoring, pluggable OCR provider architecture (`tesseract` default, `vision` stub), and full revision chaining & diffing (`supersedes_id`).
+- **Async ISO Drawing Ingestion & OCR**: Upload PDF/image isometric drawings (`queued` → `processing` → `processed` / `error`) with Pillow preprocessing, title-block cropping, bounded retries, per-field confidence scoring, pluggable OCR providers (`tesseract` default, OpenAI-compatible `vision` adapter), and full revision chaining & diffing (`supersedes_id`).
 - **Line List & PMS Management**: Upload Excel (`.xlsx`/`.xls`) Line Lists and PMS matrices with batch metadata, search/pagination, safe deletion, and CSV/XLSX exports.
 - **8-Rule Cross-Validation Engine**: Automated single and batch validation covering spec, size, PMS existence/material/rating/size-range, routing (`from_equipment`/`to_equipment`), and BOM-vs-PMS consistency.
 - **Engineering Modules**: Per-ISO Bill of Materials (BOM) CRUD, CSV/XLSX bulk import, BOM-vs-PMS validation, Weld & NDT tracking, and SVG QR tag generation.
@@ -26,7 +26,7 @@ An enterprise-grade system for automating piping isometric (ISO) QA/QC validatio
 | Storage & Optional Infra | Local disk or lazy-loaded S3 (`STORAGE_BACKEND=local\|s3`), optional Redis limiter (`REDIS_URL`), optional Sentry (`SENTRY_DSN`) |
 | Frontend | React 18, React Router, Axios, Vite 5, Tailwind CSS 3, Recharts, ESLint 9, Vitest |
 | Mobile | Flutter (Dart) with `http`, `provider`, `shared_preferences` |
-| E2E & CI/CD | Playwright (`chromium` + `mobile-chrome`), GitHub Actions (backend/frontend/mobile/integration/CD), Terraform AWS scaffold |
+| E2E & CI/CD | Playwright (`chromium` + `mobile-chrome`), GitHub Actions (backend/frontend/mobile/integration/CD), AWS Terraform (S3/RDS/ECR/ECS) |
 | Infrastructure | Docker + `docker-compose.yml` (`dev` / `prod` overlays), Nginx reverse proxy |
 
 ## Quick Start (Docker Compose)
@@ -70,9 +70,10 @@ See [`.env.example`](.env.example) for the complete template:
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection URI |
 | `SECRET_KEY` | JWT signing secret (required strong value in production) |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime (default `60`) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime (default `480`) |
 | `UPLOAD_DIR` / `MAX_UPLOAD_SIZE_MB` | Local upload directory and size cap |
-| `OCR_PROVIDER` / `OCR_QUEUE_MODE` / `OCR_MAX_RETRIES` | `tesseract` (or `vision`), `async`/`sync`, retry bound |
+| `OCR_PROVIDER` / `OCR_QUEUE_MODE` / `OCR_MAX_RETRIES` | `tesseract` (or `vision`), `background`/`sync`, retry bound |
+| `VISION_OCR_API_KEY` / `VISION_OCR_BASE_URL` / `VISION_OCR_MODEL` / `VISION_OCR_TIMEOUT_SECONDS` | OpenAI-compatible Vision LLM OCR settings (OpenAI, Gemini, Ollama, vLLM) |
 | `REDIS_URL` | Optional Redis URL enabling multi-worker login rate limiting |
 | `METRICS_TOKEN` | Optional Bearer token protecting `GET /metrics` |
 | `SENTRY_DSN` | Optional Sentry DSN (requires `sentry-sdk` installed) |
@@ -173,13 +174,13 @@ flutter test
 ## Operations, CI/CD & Infrastructure
 
 - **Database Backups:** `scripts/backup.sh` performs timestamped `pg_dump` backups with retention cleanup.
-- **Terraform Scaffold:** `infra/terraform/` provides an AWS starter layout (VPC/RDS/encrypted S3 bucket/ECS variables & outputs). See [`infra/terraform/README.md`](infra/terraform/README.md).
+- **Terraform (`infra/terraform/`):** Provisions private encrypted S3 uploads bucket, RDS PostgreSQL 15, Secrets Manager entry, ECR repositories (`keep_last_10` lifecycle), ECS Fargate cluster (Container Insights), and 30-day CloudWatch log groups. See [`infra/terraform/README.md`](infra/terraform/README.md).
 - **CI Workflows (`.github/workflows/`):**
   - `backend-ci.yml`: Python syntax check, Alembic migrations, seed, `pytest --cov`, advisory `pip-audit`, live API smoke tests, and Docker build.
   - `frontend-ci.yml`: ESLint, advisory `npm audit --audit-level=high`, Vitest, Vite production build, and Nginx Docker smoke test.
   - `mobile-ci.yml`: `flutter analyze`, unit tests, and Android build check.
   - `integration-ci.yml`: Full Docker Compose stack spin-up, nginx proxy API tests, and Playwright E2E (`chromium` + `mobile-chrome`).
-  - `cd.yml`: Publishes container images to GHCR (deploy target pluggable via secrets).
+  - `cd.yml`: Publishes images to GHCR and deploys to AWS ECS Fargate via OIDC (with optional ECR mirroring, pre-cutover `alembic upgrade head` task, and `/ready` check).
 
 ## Project Structure
 
@@ -196,7 +197,7 @@ piping_qc_system/
 ├── mobile/                   # Flutter app + offline cache/sync + RELEASE_CHECKLIST.md
 ├── navisworks_plugin/        # Autodesk Navisworks Manage 2024 C# plugin
 ├── e2e/                      # Playwright smoke tests
-├── infra/terraform/          # AWS Terraform scaffold
+├── infra/terraform/          # AWS Terraform (S3, RDS, Secrets Manager, ECR, ECS)
 ├── scripts/backup.sh         # PostgreSQL backup utility
 ├── docker-compose.yml        # Base stack (+ .dev.yml and .prod.yml overlays)
 └── .github/workflows/        # CI/CD workflows
