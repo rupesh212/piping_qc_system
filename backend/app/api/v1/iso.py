@@ -164,8 +164,11 @@ def upload_iso(
         raise
 
     if use_async:
-        background_tasks.add_task(ocr_worker.process_iso_ocr_job, iso.id, current_user.id)
+        queue_mode = ocr_worker.enqueue_ocr_job(
+            iso.id, user_id=current_user.id, background_tasks=background_tasks
+        )
     else:
+        queue_mode = "sync"
         _run_ocr_on_iso(iso, db, user_id=current_user.id)
         db.refresh(iso)
 
@@ -180,6 +183,7 @@ def upload_iso(
             "project_name": iso.project_name,
             "status": iso.status.value,
             "async": use_async,
+            "queue_mode": queue_mode,
             "supersedes_id": str(supersedes_id) if supersedes_id else None,
         },
     )
@@ -471,8 +475,11 @@ def reprocess_iso(
         db.add(iso)
         db.commit()
         db.refresh(iso)
-        background_tasks.add_task(ocr_worker.process_iso_ocr_job, iso.id, current_user.id)
+        queue_mode = ocr_worker.enqueue_ocr_job(
+            iso.id, user_id=current_user.id, background_tasks=background_tasks
+        )
     else:
+        queue_mode = "sync"
         _run_ocr_on_iso(iso, db, user_id=current_user.id)
         db.refresh(iso)
 
@@ -482,7 +489,7 @@ def reprocess_iso(
         entity_type="iso",
         user_id=current_user.id,
         entity_id=str(iso.id),
-        details={"status": iso.status.value, "async": use_async},
+        details={"status": iso.status.value, "async": use_async, "queue_mode": queue_mode},
     )
     return iso
 

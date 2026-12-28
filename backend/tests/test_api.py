@@ -730,3 +730,32 @@ def test_ocr_worker_success_and_missing_iso(admin_headers):
     finally:
         db.close()
 
+
+def test_audit_logs_filters_and_validation(client, admin_headers):
+    from datetime import date, timedelta
+
+    headers, admin_id, _ = admin_headers
+    today = date.today().isoformat()
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+
+    # Date range + user_id + limit clamping
+    res = client.get(
+        f"/api/v1/audit-logs/?from_date={today}&to_date={tomorrow}&user_id={admin_id}&limit=500",
+        headers=headers,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["limit"] == 200
+    assert isinstance(body["items"], list)
+
+    # ISO-8601 Z-suffixed timestamp
+    res_z = client.get(
+        f"/api/v1/audit-logs/?from_date={today}T00:00:00Z&to_date={tomorrow}T23:59:59Z",
+        headers=headers,
+    )
+    assert res_z.status_code == 200
+
+    # Invalid date returns 400
+    bad = client.get("/api/v1/audit-logs/?from_date=not-a-date", headers=headers)
+    assert bad.status_code == 400
+    assert "Invalid date/datetime" in bad.json()["detail"]

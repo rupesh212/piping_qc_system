@@ -643,3 +643,130 @@ class TestPyJWTAndStorageWiring:
             fake_backend.delete.assert_called_once_with("iso/doc.pdf")
 
 
+class TestRedisOCRQueue:
+    def test_enqueue_redis_pushes_json_payload(self):
+        import json
+        import uuid
+        from unittest.mock import MagicMock
+        from app.services import ocr_worker
+
+        fake_redis = MagicMock()
+        iso_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+
+        mode = ocr_worker.enqueue_ocr_job(
+            iso_id,
+            user_id=user_id,
+            redis_client=fake_redis,
+            queue_name="test:ocr",
+            mode="redis",
+        )
+        assert mode == "redis"
+        fake_redis.rpush.assert_called_once()
+        pushed_queue, pushed_payload = fake_redis.rpush.call_args.args
+        assert pushed_queue == "test:ocr"
+        assert json.loads(pushed_payload) == {
+            "iso_id": str(iso_id),
+            "user_id": str(user_id),
+        }
+
+    def test_enqueue_redis_falls_back_on_error_and_missing_url(self):
+        import uuid
+        from unittest.mock import MagicMock, patch
+        from app.config import settings
+        from app.services import ocr_worker
+
+        iso_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+        bg = MagicMock()
+
+        # Unavailable Redis -> falls back to BackgroundTasks
+        broken_redis = MagicMock()
+        broken_redis.rpush.side_effect = ConnectionError("redis down")
+        mode = ocr_worker.enqueue_ocr_job(
+            iso_id,
+            user_id=user_id,
+            background_tasks=bg,
+            redis_client=broken_redis,
+            mode="redis",
+        )
+        assert mode == "background"
+        bg.add_task.assert_called_once_with(ocr_worker.process_iso_ocr_job, iso_id, user_id)
+
+        # Missing REDIS_URL + no BackgroundTasks -> runs inline sync
+        orig_url = settings.REDIS_URL
+        settings.REDIS_URL = ""
+        try:
+            with patch.object(ocr_worker, "process_iso_ocr_job", return_value=True) as mock_run:
+                mode = ocr_worker.enqueue_ocr_job(iso_id, user_id=user_id, mode="redis")
+            assert mode == "sync"
+            mock_run.assert_called_once_with(iso_id, user_id=user_id)
+        finally:
+            settings.REDIS_URL = orig_url
+
+    def test_enqueue_background_and_sync_modes(self):
+        import uuid
+        from unittest.mock import MagicMock, patch
+        from app.services import ocr_worker
+
+        iso_id = uuid.uuid4()
+        bg = MagicMock()
+        assert ocr_worker.enqueue_ocr_job(iso_id, background_tasks=bg, mode="background") == "background"
+        bg.add_task.assert_called_once()
+
+        with patch.object(ocr_worker, "process_iso_ocr_job", return_value=True) as mock_run:
+            assert ocr_worker.enqueue_ocr_job(iso_id, mode="sync") == "sync"
+            mock_run.assert_called_once_with(iso_id, user_id=None)
+
+    def test_run_redis_worker_once_handles_empty_malformed_and_valid(self):
+        import json
+        import uuid
+        from unittest.mock import MagicMock, patch
+        from app.services import ocr_worker
+
+        iso_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+
+        # Empty pop
+        fake_redis = MagicMock()
+        fake_redis.blpop.return_value = None
+        assert ocr_worker.run_redis_worker_once(redis_client=fake_redis, queue_name="q", timeout=1) is False
+
+        # Malformed JSON
+        fake_redis.blpop.return_value = (b"q", b"{not-json")
+        assert ocr_worker.run_redis_worker_once(redis_client=fake_redis, queue_name="q", timeout=1) is False
+
+        # Missing iso_id key
+        fake_redis.blpop.return_value = (b"q", json.dumps({"user_id": str(user_id)}).encode())
+        assert ocr_worker.run_redis_worker_once(redis_client=fake_redis, queue_name="q", timeout=1) is False
+
+        # Valid payload (bytes)
+        fake_redis.blpop.return_value = (
+            b"q",
+            json.dumps({"iso_id": str(iso_id), "user_id": str(user_id)}).encode(),
+        )
+        with patch.object(ocr_worker, "process_iso_ocr_job", return_value=True) as mock_run:
+            assert ocr_worker.run_redis_worker_once(redis_client=fake_redis, queue_name="q", timeout=1) is True
+            mock_run.assert_called_once_with(iso_id, user_id=user_id)
+
+    def test_run_redis_worker_loop_requires_redis_url(self):
+        from app.config import settings
+        from app.services import ocr_worker
+
+        orig_url = settings.REDIS_URL
+        settings.REDIS_URL = ""
+        try:
+            with pytest.raises(RuntimeError, match="REDIS_URL must be configured"):
+                ocr_worker.run_redis_worker_loop()
+        finally:
+            settings.REDIS_URL = orig_url
+
+    def test_sanitize_error_edge_cases(self):
+        from app.services.ocr_worker import _sanitize_error
+
+        assert _sanitize_error(ValueError("")) == "ValueError"
+        long_msg = "x" * 300
+        sanitized = _sanitize_error(RuntimeError(long_msg))
+        assert sanitized.startswith("RuntimeError: ")
+        assert sanitized.endswith("…")
+        assert len(sanitized) < 270
