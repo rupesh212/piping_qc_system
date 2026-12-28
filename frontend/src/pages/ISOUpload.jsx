@@ -72,8 +72,32 @@ export default function ISOUpload() {
   );
 
   useEffect(() => {
-    fetchIsos(search, statusFilter, skip);
-  }, [search, statusFilter, skip, fetchIsos]);
+    let active = true;
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (statusFilter) params.set("status", statusFilter);
+    params.set("skip", String(skip));
+    params.set("limit", String(LIMIT));
+
+    api
+      .get(`/iso/?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setIsos(res.data.items);
+        setTotal(res.data.total);
+      })
+      .catch((err) => {
+        if (!active) return;
+        showToast(err.response?.data?.detail || "Failed to load ISO list", "error");
+      })
+      .finally(() => {
+        if (active) setTableLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [search, statusFilter, skip, showToast]);
 
   // Poll while any visible ISO is queued or actively processing OCR
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import LoadingSpinner from "../components/LoadingSpinner";
 import Navbar from "../components/Navbar";
 import Pagination from "../components/Pagination";
@@ -18,8 +18,8 @@ export default function AuditLogs() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
-  const fetchLogs = useCallback(() => {
-    setLoading(true);
+  useEffect(() => {
+    let active = true;
     const params = new URLSearchParams({ skip: String(skip), limit: String(LIMIT) });
     if (action) params.set("action", action);
     if (entityType) params.set("entity_type", entityType);
@@ -29,20 +29,25 @@ export default function AuditLogs() {
     api
       .get(`/audit-logs/?${params.toString()}`)
       .then((res) => {
+        if (!active) return;
         setLogs(res.data.items);
         setTotal(res.data.total);
       })
       .catch((err) => {
+        if (!active) return;
         showToast(err.response?.data?.detail || "Failed to load audit logs", "error");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [skip, action, entityType, fromDate, toDate, showToast]);
 
-  useEffect(() => {
-    fetchLogs();
-  }, [fetchLogs]);
-
   const applyFilter = (setter) => (e) => {
+    setLoading(true);
     setter(e.target.value);
     setSkip(0);
   };

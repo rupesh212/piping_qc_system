@@ -1,7 +1,24 @@
 import js from "@eslint/js";
 import globals from "globals";
-import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
+
+// Minimal ESLint 10-compatible replacement for eslint-plugin-react's jsx-uses-vars rule.
+// eslint-plugin-react 7.x only declares peer support through ESLint 9.
+const jsxUsesVarsRule = {
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        let nameNode = node.name;
+        while (nameNode?.type === "JSXMemberExpression") {
+          nameNode = nameNode.object;
+        }
+        if (nameNode?.type === "JSXIdentifier" && !/^[a-z]/.test(nameNode.name)) {
+          context.sourceCode.markVariableAsUsed(nameNode.name, node);
+        }
+      },
+    };
+  },
+};
 
 export default [
   { ignores: ["dist/**", "node_modules/**"] },
@@ -20,15 +37,14 @@ export default [
       },
     },
     plugins: {
-      react,
+      "local-react": {
+        rules: { "jsx-uses-vars": jsxUsesVarsRule },
+      },
       "react-hooks": reactHooks,
-    },
-    settings: {
-      react: { version: "19" },
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      "react/jsx-uses-vars": "error",
+      "local-react/jsx-uses-vars": "error",
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^React$" }],
     },
   },
